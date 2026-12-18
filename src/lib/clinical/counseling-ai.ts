@@ -88,12 +88,12 @@ export async function generatePatientCounselingNote(params: {
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const baseUrl = process.env.GEMINI_BASE_URL?.trim().replace(/\/+$/, "");
 
   const prompt = [
     "Bạn là dược sĩ lâm sàng viết lời dặn dò ngắn gọn, thân thiện bằng tiếng Việt cho bệnh nhân.",
     "QUY TẮC TUYỆT ĐỐI: KHÔNG thay đổi liều lượng, KHÔNG tự thêm thuốc, KHÔNG phủ nhận cảnh báo tương tác đã kiểm duyệt.",
-    "Chỉ trả về JSON thuần đúng cấu trúc: {\"summary\": string, \"key_reminders\": string[], \"warning_signs\": string[]}.",
+    'Chỉ trả về JSON thuần đúng cấu trúc: {"summary": string, "key_reminders": string[], "warning_signs": string[]}.',
     "",
     `Bệnh nhân: ${params.patientName}`,
     `Chẩn đoán: ${params.diagnosisNote || "Theo chỉ định bác sĩ"}`,
@@ -118,38 +118,75 @@ export async function generatePatientCounselingNote(params: {
   ].join("\n");
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 15000);
 
   try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
+    let rawText: string | undefined;
 
-    if (!response.ok) {
-      return fallback;
+    if (baseUrl) {
+      // Hỗ trợ proxy chuẩn OpenAI-compatible (vd: https://ai.starimg.ru/v1)
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.2,
+          response_format: { type: "json_object" },
+        }),
+      });
+
+      if (!response.ok) {
+        return fallback;
+      }
+
+      const payload = (await response.json()) as {
+        choices?: Array<{
+          message?: { content?: string | null };
+        }>;
+      };
+      rawText = payload.choices?.[0]?.message?.content ?? undefined;
+    } else {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+          },
+        }),
+      });
+
+      if (!response.ok) {
+        return fallback;
+      }
+
+      const payload = (await response.json()) as {
+        candidates?: Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+      };
+      rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
     }
 
-    const payload = (await response.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-
-    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) {
       return fallback;
     }
 
-    const parsedJson = JSON.parse(rawText);
+    const cleanedJsonText = rawText
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "");
+
+    const parsedJson = JSON.parse(cleanedJsonText);
     const validated = geminiCounselingSchema.safeParse(parsedJson);
     if (!validated.success) {
       return fallback;
