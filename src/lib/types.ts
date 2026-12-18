@@ -1,0 +1,216 @@
+/**
+ * AegisRx — Kiểu dữ liệu khớp 100% schema Supabase.
+ * KHÔNG thêm cột không tồn tại trong database.
+ *
+ * Quy ước:
+ *  - `XxxRow`    : bản ghi đầy đủ trong DB (chỉ dùng phía server).
+ *  - `Xxx`       : kiểu an toàn để gửi ra client (đã loại bỏ trường nhạy cảm).
+ */
+
+// ---------- Kiểu nền ----------
+export type UUID = string;
+/** Chuỗi thời gian ISO 8601 (timestamptz). */
+export type Timestamp = string;
+/** Chuỗi ngày `YYYY-MM-DD` (date). */
+export type DateString = string;
+
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[];
+
+// ---------- Enum ----------
+export type MealTiming = "BEFORE_MEAL" | "AFTER_MEAL" | "ANYTIME";
+export type InteractionSeverity = "SEVERE" | "MODERATE" | "MILD";
+export type PrescriptionStatus = "DRAFT" | "DISPENSED" | "CANCELLED";
+export type SafetyStatus = "SAFE" | "WARNING" | "CRITICAL_OVERRIDE";
+
+export const MEAL_TIMINGS = ["BEFORE_MEAL", "AFTER_MEAL", "ANYTIME"] as const;
+export const INTERACTION_SEVERITIES = ["SEVERE", "MODERATE", "MILD"] as const;
+export const PRESCRIPTION_STATUSES = ["DRAFT", "DISPENSED", "CANCELLED"] as const;
+export const SAFETY_STATUSES = ["SAFE", "WARNING", "CRITICAL_OVERRIDE"] as const;
+
+// ---------- clinics ----------
+export interface Clinic {
+  id: UUID;
+  owner_id: UUID;
+  name: string;
+  address: string | null;
+  phone: string | null;
+  bank_bin: string | null;
+  bank_account: string | null;
+  bank_account_name: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+// ---------- active_ingredients ----------
+export interface ActiveIngredient {
+  id: UUID;
+  code: string;
+  name: string;
+  max_daily_mg: number | null;
+  max_daily_mg_per_kg: number | null;
+  category: string | null;
+  warning_note: string | null;
+}
+
+// ---------- drugs ----------
+export interface Drug {
+  id: UUID;
+  clinic_id: UUID | null;
+  code: string;
+  brand_name: string;
+  dosage_form: string | null;
+  unit: string;
+  meal_timing: MealTiming;
+  default_doses_per_day: number;
+  unit_price: number;
+  is_global: boolean;
+  created_at: Timestamp;
+}
+
+// ---------- drug_ingredients ----------
+export interface DrugIngredient {
+  drug_id: UUID;
+  ingredient_id: UUID;
+  amount_mg: number;
+}
+
+// ---------- ingredient_interactions ----------
+export interface IngredientInteraction {
+  id: UUID;
+  ingredient_a_id: UUID;
+  ingredient_b_id: UUID;
+  severity: InteractionSeverity;
+  min_separation_hours: number | null;
+  mechanism: string | null;
+  clinical_advice: string | null;
+}
+
+// ---------- inventory_batches ----------
+export interface InventoryBatch {
+  id: UUID;
+  clinic_id: UUID;
+  drug_id: UUID;
+  batch_number: string;
+  expiry_date: DateString;
+  quantity_initial: number;
+  quantity_remaining: number;
+  cost_price: number;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+// ---------- patients ----------
+export interface Patient {
+  id: UUID;
+  clinic_id: UUID;
+  full_name: string;
+  birth_year: number | null;
+  weight_kg: number | null;
+  phone: string | null;
+  /** jsonb string[] */
+  allergies: string[];
+  notes: string | null;
+  created_at: Timestamp;
+}
+
+// ---------- prescriptions ----------
+/** Bản ghi đầy đủ — CHỈ dùng phía server (chứa doctor_pass_pin_hash). */
+export interface PrescriptionRow {
+  id: UUID;
+  clinic_id: UUID;
+  patient_id: UUID;
+  code: string;
+  diagnosis_note: string | null;
+  status: PrescriptionStatus;
+  safety_status: SafetyStatus;
+  override_reason: string | null;
+  safety_report: Json | null;
+  schedule_plan: Json | null;
+  counseling_note: string | null;
+  total_amount: number;
+  share_token: string | null;
+  doctor_pass_pin_hash: string | null;
+  doctor_pass_expires_at: Timestamp | null;
+  dispensed_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+/** Kiểu an toàn gửi ra client — đã loại bỏ `doctor_pass_pin_hash`. */
+export type Prescription = Omit<PrescriptionRow, "doctor_pass_pin_hash">;
+
+/** Danh sách cột an toàn để `select()` khi dữ liệu sẽ gửi ra client. */
+export const PRESCRIPTION_PUBLIC_COLUMNS =
+  "id, clinic_id, patient_id, code, diagnosis_note, status, safety_status, override_reason, safety_report, schedule_plan, counseling_note, total_amount, share_token, doctor_pass_expires_at, dispensed_at, created_at" as const;
+
+// ---------- prescription_items ----------
+export interface AllocatedBatch {
+  batch_id: UUID;
+  batch_number?: string;
+  expiry_date?: DateString;
+  quantity: number;
+}
+
+export interface PrescriptionItem {
+  id: UUID;
+  prescription_id: UUID;
+  drug_id: UUID;
+  quantity: number;
+  dose_units_per_take: number;
+  doses_per_day: number;
+  days_supply: number;
+  unit_price: number;
+  /** jsonb — được RPC dispense_prescription_fefo ghi vào */
+  allocated_batches: AllocatedBatch[] | Json | null;
+}
+
+// ---------- audit_logs ----------
+export interface AuditLog {
+  id: UUID;
+  clinic_id: UUID;
+  actor_label: string;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  payload: Json;
+  prev_hash: string;
+  record_hash: string;
+  created_at: Timestamp;
+}
+
+// ---------- api_keys ----------
+/** Bản ghi đầy đủ — CHỈ dùng phía server (chứa key_hash). */
+export interface ApiKeyRow {
+  id: UUID;
+  clinic_id: UUID;
+  name: string;
+  key_prefix: string;
+  key_hash: string;
+  is_active: boolean;
+  last_used_at: Timestamp | null;
+  created_at: Timestamp;
+}
+
+/** Kiểu an toàn gửi ra client — đã loại bỏ `key_hash`. */
+export type ApiKey = Omit<ApiKeyRow, "key_hash">;
+
+/** Danh sách cột an toàn để `select()` khi dữ liệu sẽ gửi ra client. */
+export const API_KEY_PUBLIC_COLUMNS =
+  "id, clinic_id, name, key_prefix, is_active, last_used_at, created_at" as const;
+
+// ---------- RPC ----------
+export interface DispensePrescriptionFefoArgs {
+  p_prescription_id: UUID;
+  p_clinic_id: UUID;
+}
+
+export interface AtomicDeductBatchUnitArgs {
+  p_batch_id: UUID;
+  p_clinic_id: UUID;
+  p_qty: number;
+}

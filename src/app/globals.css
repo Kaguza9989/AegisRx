@@ -1,26 +1,158 @@
 @import "tailwindcss";
 
+/* =========================================================
+   AegisRx — Enterprise Medical Light Theme
+   Chỉ có giao diện sáng. KHÔNG thêm dark theme.
+   ========================================================= */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: light;
+
+  /* Nền */
+  --bg: #ffffff;
+  --bg-subtle: #f8fafc;
+  --accent: #e0f2fe;
+
+  /* Màu chính */
+  --primary: #0284c7;
+  --primary-hover: #0369a1;
+  --primary-foreground: #ffffff;
+
+  /* Viền */
+  --border: #e2e8f0;
+  --border-accent: #bae6fd;
+
+  /* Chữ */
+  --ink: #0f172a;
+  --ink-muted: #475569;
+
+  /* Trạng thái y khoa */
+  --critical-bg: #fee2e2;
+  --critical-fg: #b91c1c;
+  --warning-bg: #ffedd5;
+  --warning-fg: #c2410c;
+  --mild-bg: #fef9c3;
+  --mild-fg: #a16207;
+  --safe-bg: #dcfce7;
+  --safe-fg: #15803d;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+
+  --color-bg: var(--bg);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-accent: var(--accent);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+
+  --color-border: var(--border);
+  --color-border-accent: var(--border-accent);
+
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+
+  --color-critical-bg: var(--critical-bg);
+  --color-critical-fg: var(--critical-fg);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-fg: var(--warning-fg);
+  --color-mild-bg: var(--mild-bg);
+  --color-mild-fg: var(--mild-fg);
+  --color-safe-bg: var(--safe-bg);
+  --color-safe-fg: var(--safe-fg);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  html {
+    background: var(--bg);
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .card {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+  }
+
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 0.5rem;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    padding: 0.5rem 1rem;
+    font-weight: 600;
+    transition: background-color 150ms ease;
+  }
+  .btn-primary:hover {
+    background: var(--primary-hover);
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 9999px;
+    padding: 0.125rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .badge-critical {
+    background: var(--critical-bg);
+    color: var(--critical-fg);
+  }
+  .badge-warning {
+    background: var(--warning-bg);
+    color: var(--warning-fg);
+  }
+  .badge-mild {
+    background: var(--mild-bg);
+    color: var(--mild-fg);
+  }
+  .badge-safe {
+    background: var(--safe-bg);
+    color: var(--safe-fg);
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff;
+  }
+  .no-print {
+    display: none !important;
+  }
 }
