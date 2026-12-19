@@ -19,9 +19,17 @@ import {
   X,
 } from "lucide-react";
 
+import {
+  CHRONIC_CONDITIONS,
+  DEFAULT_PATIENT_PROFILE,
+  parsePatientProfile,
+  type PatientSpecialProfile,
+} from "@/lib/patient-profile";
 import type { ActiveIngredient, Patient } from "@/lib/types";
 import { zodIssuesToFieldErrors } from "@/lib/validations/auth";
 import { createPatientSchema } from "@/lib/validations/patient";
+
+import { PatientSpecialBadges } from "./patient-special-badges";
 
 type PatientFilter = "ALL" | "ALLERGY_ONLY";
 
@@ -61,6 +69,9 @@ export function PatientsManager({
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [selectedAllergies, setSelectedAllergies] = useState<string[]>([]);
+  const [specialProfile, setSpecialProfile] = useState<PatientSpecialProfile>(
+    DEFAULT_PATIENT_PROFILE,
+  );
   const [ingredientSearch, setIngredientSearch] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -134,6 +145,7 @@ export function PatientsManager({
     setPhone("");
     setNotes("");
     setSelectedAllergies([]);
+    setSpecialProfile({ ...DEFAULT_PATIENT_PROFILE, chronicConditions: [] });
     setIngredientSearch("");
     setFieldErrors({});
     setSubmitError(null);
@@ -141,12 +153,14 @@ export function PatientsManager({
   }
 
   function openEditModal(patient: Patient) {
+    const parsedNotes = parsePatientProfile(patient.notes);
     setEditingPatient(patient);
     setFullName(patient.full_name);
     setBirthYear(patient.birth_year ? String(patient.birth_year) : "");
     setWeightKg(patient.weight_kg ? String(patient.weight_kg) : "");
     setPhone(patient.phone ?? "");
-    setNotes(patient.notes ?? "");
+    setNotes(parsedNotes.cleanNotes);
+    setSpecialProfile(parsedNotes.profile);
     setSelectedAllergies(
       Array.isArray(patient.allergies)
         ? patient.allergies.map((c) => c.toUpperCase())
@@ -156,6 +170,15 @@ export function PatientsManager({
     setFieldErrors({});
     setSubmitError(null);
     setModalOpen(true);
+  }
+
+  function toggleChronicCondition(label: string) {
+    setSpecialProfile((prev) => ({
+      ...prev,
+      chronicConditions: prev.chronicConditions.includes(label)
+        ? prev.chronicConditions.filter((c) => c !== label)
+        : [...prev.chronicConditions, label],
+    }));
   }
 
   function toggleAllergyCode(code: string) {
@@ -178,6 +201,7 @@ export function PatientsManager({
       phone,
       allergies: selectedAllergies,
       notes,
+      special_profile: specialProfile,
     });
 
     if (!parsed.success) {
@@ -227,12 +251,12 @@ export function PatientsManager({
           prev.map((p) => (p.id === savedPatient.id ? savedPatient : p)),
         );
         setSuccessBanner(
-          `Đã cập nhật hồ sơ bệnh nhân ${savedPatient.full_name} và ghi nhật ký SHA-256.`,
+          `Đã cập nhật hồ sơ bệnh nhân ${savedPatient.full_name} và lưu vào lịch sử đối soát.`,
         );
       } else {
         setPatients((prev) => [savedPatient, ...prev]);
         setSuccessBanner(
-          `Đã thêm bệnh nhân ${savedPatient.full_name} và ghi nhật ký SHA-256.`,
+          `Đã thêm bệnh nhân ${savedPatient.full_name} và lưu vào lịch sử đối soát.`,
         );
       }
 
@@ -260,11 +284,11 @@ export function PatientsManager({
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">
-            Hồ sơ Bệnh nhân &amp; Cảnh báo Dị ứng
+            Bệnh nhân
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Lưu trữ cân nặng, tuổi và danh sách hoạt chất dị ứng để Safety Engine
-            tự động kiểm tra liều mg/kg và chặn kê trùng dị nguyên.
+            Lưu cân nặng, tuổi và các hoạt chất dị ứng để tự động kiểm tra an
+            toàn thuốc và chặn kê nhầm thuốc gây dị ứng.
           </p>
         </div>
 
@@ -306,41 +330,41 @@ export function PatientsManager({
         </div>
       ) : null}
 
-      {/* Thống kê bệnh nhân */}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <div className="card bg-bg p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+      {/* Thống kê bệnh nhân dạng lưới phẳng 1px */}
+      <div className="overflow-hidden rounded-lg border border-border bg-border grid gap-px sm:grid-cols-3">
+        <div className="bg-surface-highlight p-5">
+          <p className="text-xs font-medium text-ink-muted">
             Tổng hồ sơ bệnh nhân
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-ink">
+          <p className="stat-num mt-2 text-3xl font-bold text-primary">
             {stats.total}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            Đang quản lý tại cơ sở hiện tại
+            Đang quản lý tại phòng khám
           </p>
         </div>
 
-        <div className="card bg-bg p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-            Bệnh nhân có tiền sử dị ứng
+        <div className="bg-bg p-5">
+          <p className="text-xs font-medium text-ink-muted">
+            Người có tiền sử dị ứng
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-critical-fg">
+          <p className="stat-num mt-2 text-3xl font-bold text-critical-fg">
             {stats.withAllergies}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            Tự động kích hoạt cảnh báo đỏ khi kê đơn
+            Tự động báo đỏ nếu kê nhầm thành phần dị ứng
           </p>
         </div>
 
-        <div className="card bg-bg p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+        <div className="bg-bg p-5">
+          <p className="text-xs font-medium text-ink-muted">
             Người cao tuổi (≥ 65 tuổi)
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-primary">
+          <p className="stat-num mt-2 text-3xl font-bold text-ink">
             {stats.elderlyCount}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            Cần lưu ý chỉnh liều theo cân nặng &amp; chức năng thận
+            Cần lưu ý chỉnh liều theo cân nặng &amp; sức khỏe
           </p>
         </div>
       </div>
@@ -420,6 +444,7 @@ export function PatientsManager({
                   const age = patient.birth_year
                     ? currentYear - patient.birth_year
                     : null;
+                  const parsedNote = parsePatientProfile(patient.notes);
 
                   return (
                     <tr
@@ -430,9 +455,25 @@ export function PatientsManager({
                         <p className="font-bold text-ink">
                           {patient.full_name}
                         </p>
-                        {patient.notes ? (
-                          <p className="mt-1 max-w-md text-xs leading-5 text-ink-muted">
-                            {patient.notes}
+                        <div className="mt-1.5">
+                          <PatientSpecialBadges
+                            notes={patient.notes}
+                            birthYear={patient.birth_year}
+                            weightKg={patient.weight_kg}
+                            currentYear={currentYear}
+                          />
+                        </div>
+                        {parsedNote.cleanNotes ? (
+                          <p className="mt-1.5 max-w-md text-xs leading-5 text-ink-muted">
+                            {parsedNote.cleanNotes}
+                          </p>
+                        ) : null}
+                        {parsedNote.profile.guardianPhone ? (
+                          <p className="mt-1 text-[11px] text-ink-muted">
+                            SĐT người thân:{" "}
+                            <span className="font-mono font-medium text-ink">
+                              {parsedNote.profile.guardianPhone}
+                            </span>
                           </p>
                         ) : null}
                       </td>
@@ -479,7 +520,7 @@ export function PatientsManager({
                       <td className="px-4 py-4">
                         {allergies.length === 0 ? (
                           <span className="badge badge-safe">
-                            Chưa ghi nhận dị ứng
+                            An toàn · Không dị ứng
                           </span>
                         ) : (
                           <div className="flex flex-wrap gap-1.5">
@@ -557,8 +598,8 @@ export function PatientsManager({
                     : "Thêm hồ sơ bệnh nhân mới"}
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Thông tin cân nặng và dị ứng hoạt chất được dùng trực tiếp bởi
-                  Safety Engine khi kê đơn.
+                  Cân nặng và tiền sử dị ứng sẽ được dùng khi kiểm tra an toàn
+                  thuốc lúc kê đơn.
                 </p>
               </div>
               <button
@@ -664,12 +705,12 @@ export function PatientsManager({
                   ) : null}
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
                   <label
                     htmlFor="patient-phone"
                     className="mb-1.5 block text-sm font-medium text-ink"
                   >
-                    Số điện thoại
+                    Số điện thoại bệnh nhân
                   </label>
                   <input
                     id="patient-phone"
@@ -684,6 +725,119 @@ export function PatientsManager({
                       {fieldErrors.phone}
                     </p>
                   ) : null}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="patient-guardian-phone"
+                    className="mb-1.5 block text-sm font-medium text-ink"
+                  >
+                    Số điện thoại người thân
+                  </label>
+                  <input
+                    id="patient-guardian-phone"
+                    type="tel"
+                    value={specialProfile.guardianPhone}
+                    onChange={(e) =>
+                      setSpecialProfile((prev) => ({
+                        ...prev,
+                        guardianPhone: e.target.value,
+                      }))
+                    }
+                    placeholder="VD: 0908112233"
+                    className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-muted/60 focus:border-primary focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Nhóm tình trạng đặc biệt cần kiểm tra chặt khi kê đơn */}
+              <div className="rounded-lg border border-border bg-surface-highlight/60 p-4 space-y-3">
+                <p className="text-sm font-semibold text-ink">
+                  Tình trạng sức khỏe đặc biệt
+                </p>
+                <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-bg px-3 py-2 font-medium text-ink">
+                    <input
+                      type="checkbox"
+                      checked={specialProfile.isPregnant}
+                      onChange={(e) =>
+                        setSpecialProfile((prev) => ({
+                          ...prev,
+                          isPregnant: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-critical-fg"
+                    />
+                    Đang mang thai
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-bg px-3 py-2 font-medium text-ink">
+                    <input
+                      type="checkbox"
+                      checked={specialProfile.isBreastfeeding}
+                      onChange={(e) =>
+                        setSpecialProfile((prev) => ({
+                          ...prev,
+                          isBreastfeeding: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-warning-fg"
+                    />
+                    Đang cho con bú
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-bg px-3 py-2 font-medium text-ink">
+                    <input
+                      type="checkbox"
+                      checked={specialProfile.hasLiverDisease}
+                      onChange={(e) =>
+                        setSpecialProfile((prev) => ({
+                          ...prev,
+                          hasLiverDisease: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-critical-fg"
+                    />
+                    Có bệnh về gan
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-bg px-3 py-2 font-medium text-ink">
+                    <input
+                      type="checkbox"
+                      checked={specialProfile.hasKidneyDisease}
+                      onChange={(e) =>
+                        setSpecialProfile((prev) => ({
+                          ...prev,
+                          hasKidneyDisease: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-critical-fg"
+                    />
+                    Có bệnh về thận
+                  </label>
+                </div>
+
+                <div>
+                  <p className="mb-1.5 text-xs font-medium text-ink-muted">
+                    Bệnh mãn tính (chọn nếu có):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CHRONIC_CONDITIONS.map((label) => {
+                      const active =
+                        specialProfile.chronicConditions.includes(label);
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          onClick={() => toggleChronicCondition(label)}
+                          className={`rounded-full border px-3 py-1 text-xs font-semibold transition-colors ${
+                            active
+                              ? "border-border-accent bg-accent text-primary"
+                              : "border-border bg-bg text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

@@ -19,7 +19,7 @@ import {
 } from "@/lib/types";
 
 export const metadata: Metadata = {
-  title: "Cài đặt, Bảo mật & HL7 FHIR R4",
+  title: "Lịch sử đối soát & Cài đặt",
 };
 
 function SettingsSkeleton() {
@@ -43,7 +43,9 @@ async function SettingsDataLoader() {
   if (ctx.dbError) {
     return (
       <div className="card border-critical-fg/30 bg-critical-bg/40 p-6 text-critical-fg">
-        <h1 className="text-lg font-bold">Không thể tải trang Cài đặt</h1>
+        <h1 className="text-lg font-bold">
+          Không thể tải trang Lịch sử đối soát
+        </h1>
         <p className="mt-1 text-sm">{ctx.dbError}</p>
       </div>
     );

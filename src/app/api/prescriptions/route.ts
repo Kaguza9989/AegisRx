@@ -1,10 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 
+import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
 import { generatePatientCounselingNote } from "@/lib/clinical/counseling-ai";
 import { evaluatePrescriptionSafety } from "@/lib/clinical/safety-engine";
 import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
+import { addDaysIso, mergePrescriptionMeta } from "@/lib/prescription-meta";
+import { isMissingSchemaError } from "@/lib/schema-compat";
 import { appendAuditLog } from "@/lib/security/crypto";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
@@ -103,11 +106,39 @@ export async function POST(request: Request) {
 
   const {
     patient_id,
+    doctor_id,
     items,
     diagnosis_note,
+    valid_until_date,
+    follow_up_date,
     override_reason,
+    responsibility_confirmed,
     generate_ai_counseling,
   } = parsed.data;
+
+  // 0. Khóa cứng nếu phòng khám chưa xác minh giấy phép hoạt động
+  const legalProfile = await getClinicLegalProfile(ctx.db, ctx.clinic.id);
+  if (legalProfile.verification_status !== "VERIFIED") {
+    return NextResponse.json(
+      {
+        error:
+          "Cơ sở đang chờ xác minh giấy phép hoạt động. Vui lòng hoàn tất xác minh tại Hồ sơ pháp lý & Bác sĩ trước khi xuất đơn.",
+      },
+      { status: 403 },
+    );
+  }
+
+  const prescribingDoctor =
+    legalProfile.doctors.find((d) => d.id === doctor_id && d.is_active) ??
+    legalProfile.doctors.find((d) => d.is_active) ??
+    legalProfile.doctors[0];
+
+  if (!prescribingDoctor) {
+    return NextResponse.json(
+      { error: "Chưa có bác sĩ phụ trách đủ điều kiện kê đơn." },
+      { status: 400 },
+    );
+  }
 
   // 1. Xác thực bệnh nhân thuộc clinic
   const { data: patient, error: patientError } = await ctx.db
@@ -145,6 +176,7 @@ export async function POST(request: Request) {
     }
   }
 
+  const { todayStr, currentYear } = getVietnamTodayInfo();
   const evaluation = evaluatePrescriptionSafety({
     patient,
     items,
@@ -152,15 +184,27 @@ export async function POST(request: Request) {
     ingredients: bundle.ingredients,
     drugIngredients: bundle.drugIngredients,
     interactions: bundle.interactions,
+    currentYear,
   });
 
-  // 3. Khóa an toàn Override khi có cảnh báo CRITICAL
-  if (evaluation.safety_report.overall_status === "CRITICAL") {
+  // 3. Nếu có cảnh báo ĐỎ hoặc VÀNG → bắt buộc nhập lý do chuyên môn (≥10 ký tự) + tích xác nhận chịu trách nhiệm
+  const hasAnyWarning = evaluation.safety_report.overall_status !== "SAFE";
+  if (hasAnyWarning) {
     if (!override_reason || override_reason.trim().length < 10) {
       return NextResponse.json(
         {
           error:
-            "Đơn thuốc có cảnh báo NGHIÊM TRỌNG (CRITICAL). Bắt buộc nhập lý do vượt cảnh báo lâm sàng tối thiểu 10 ký tự.",
+            "Đơn thuốc có cảnh báo an toàn. Vui lòng nhập lý do chuyên môn tối thiểu 10 ký tự.",
+          safety_report: evaluation.safety_report,
+        },
+        { status: 400 },
+      );
+    }
+    if (!responsibility_confirmed) {
+      return NextResponse.json(
+        {
+          error:
+            "Vui lòng tích vào ô xác nhận đã cân nhắc và chịu trách nhiệm chuyên môn về đơn thuốc này.",
           safety_report: evaluation.safety_report,
         },
         { status: 400 },
@@ -174,6 +218,18 @@ export async function POST(request: Request) {
       : evaluation.safety_report.overall_status === "WARNING"
         ? "WARNING"
         : "SAFE";
+
+  const confirmedAtIso = new Date().toISOString();
+  const enrichedSafetyReport = mergePrescriptionMeta(evaluation.safety_report, {
+    doctor_id: prescribingDoctor.id,
+    doctor_name: prescribingDoctor.full_name,
+    doctor_specialty: prescribingDoctor.specialty,
+    doctor_license_number: prescribingDoctor.license_number,
+    valid_until_date: valid_until_date || addDaysIso(todayStr, 5),
+    follow_up_date: follow_up_date || null,
+    responsibility_confirmed: hasAnyWarning ? true : false,
+    responsibility_confirmed_at: hasAnyWarning ? confirmedAtIso : null,
+  });
 
   // 4. Tính toán số lượng & tổng tiền + tạo lời dặn dò UX (Gemini + Fallback)
   const itemRows = items.map((item) => {
@@ -215,7 +271,6 @@ export async function POST(request: Request) {
     : { formatted_text: "", source: "deterministic_fallback" as const };
 
   // 5. Tạo đơn DRAFT + prescription_items
-  const { todayStr } = getVietnamTodayInfo();
   const code = generatePrescriptionCode(todayStr);
 
   const { data: createdPresc, error: prescInsertErr } = await ctx.db
@@ -227,9 +282,8 @@ export async function POST(request: Request) {
       diagnosis_note,
       status: "DRAFT",
       safety_status: safetyStatus,
-      override_reason:
-        safetyStatus === "CRITICAL_OVERRIDE" ? override_reason.trim() : null,
-      safety_report: evaluation.safety_report as unknown as Json,
+      override_reason: hasAnyWarning ? override_reason.trim() : null,
+      safety_report: enrichedSafetyReport as unknown as Json,
       schedule_plan: evaluation.schedule_plan as unknown as Json,
       counseling_note: counseling.formatted_text,
       total_amount: Math.round(totalAmount),
@@ -299,6 +353,36 @@ export async function POST(request: Request) {
     .eq("id", createdPresc.id)
     .single<Prescription>();
 
+  // Đồng bộ cơ hội sang các cột đơn thuốc mới (bỏ qua nếu chưa chạy update_schema.sql)
+  try {
+    const isUuidDoctorId =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        prescribingDoctor.id,
+      );
+    const colSyncPayload: Record<string, unknown> = {
+      doctor_name: prescribingDoctor.full_name,
+      doctor_specialty: prescribingDoctor.specialty,
+      doctor_license_number: prescribingDoctor.license_number,
+      valid_until_date: valid_until_date || addDaysIso(todayStr, 5),
+      follow_up_date: follow_up_date || null,
+      responsibility_confirmed: hasAnyWarning ? true : false,
+      responsibility_confirmed_at: hasAnyWarning ? confirmedAtIso : null,
+    };
+    if (isUuidDoctorId) {
+      colSyncPayload.doctor_id = prescribingDoctor.id;
+    }
+    const { error: syncErr } = await ctx.db
+      .from("prescriptions")
+      .update(colSyncPayload)
+      .eq("id", createdPresc.id)
+      .eq("clinic_id", ctx.clinic.id);
+    if (syncErr && !isMissingSchemaError(syncErr)) {
+      void syncErr;
+    }
+  } catch {
+    // Bỏ qua lỗi đồng bộ phụ
+  }
+
   // 7. Ghi nhật ký kiểm toán SHA-256 bất biến
   try {
     await appendAuditLog(
@@ -313,9 +397,14 @@ export async function POST(request: Request) {
         code: createdPresc.code,
         patient_id: patient.id,
         patient_name: patient.full_name,
+        doctor_name: prescribingDoctor.full_name,
+        doctor_license_number: prescribingDoctor.license_number,
+        responsibility_confirmed: hasAnyWarning,
+        responsibility_confirmed_at: hasAnyWarning ? confirmedAtIso : null,
+        valid_until_date: valid_until_date || addDaysIso(todayStr, 5),
+        follow_up_date: follow_up_date || null,
         safety_status: safetyStatus,
-        override_reason:
-          safetyStatus === "CRITICAL_OVERRIDE" ? override_reason.trim() : null,
+        override_reason: hasAnyWarning ? override_reason.trim() : null,
         total_amount: Math.round(totalAmount),
         counseling_source: counseling.source,
         allocations: (rpcData as { allocations?: Json } | null)?.allocations ?? [],

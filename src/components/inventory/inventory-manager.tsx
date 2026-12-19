@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import {
@@ -16,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 
+import { formatDateVi, formatNumberVi, formatVnd } from "@/lib/format-vi";
 import type { Drug, InventoryBatch } from "@/lib/types";
 import { zodIssuesToFieldErrors } from "@/lib/validations/auth";
 import { createBatchSchema } from "@/lib/validations/inventory";
@@ -26,6 +28,7 @@ interface InventoryManagerProps {
   initialDrugs: Drug[];
   initialBatches: InventoryBatch[];
   todayStr: string;
+  isClinicVerified: boolean;
   dbError?: string;
 }
 
@@ -58,27 +61,16 @@ function diffDaysFromToday(expiryDateStr: string, todayStr: string): number {
   return Math.round((expMs - todayMs) / (1000 * 60 * 60 * 24));
 }
 
-function formatDateVi(dateStr: string): string {
-  const parts = dateStr.split("-");
-  if (parts.length !== 3) return dateStr;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
-
-function formatVnd(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", {
-    style: "currency",
-    currency: "VND",
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
-
 export function InventoryManager({
   initialDrugs,
   initialBatches,
   todayStr,
+  isClinicVerified,
   dbError,
 }: InventoryManagerProps) {
   const router = useRouter();
+  const [deductingBatchId, setDeductingBatchId] = useState<string | null>(null);
+  const [deductError, setDeductError] = useState<string | null>(null);
 
   const [batches, setBatches] = useState<InventoryBatch[]>(initialBatches);
   const [searchQuery, setSearchQuery] = useState("");
@@ -324,7 +316,7 @@ export function InventoryManager({
       }));
       setModalOpen(false);
       setSuccessBanner(
-        `Đã nhập thành công lô ${createdBatch.batch_number} (${createdBatch.quantity_initial} đơn vị) và ghi nhật ký kiểm toán SHA-256.`,
+        `Đã nhập thành công lô ${createdBatch.batch_number} (${createdBatch.quantity_initial} đơn vị) và lưu vào lịch sử đối soát.`,
       );
       router.refresh();
     } catch {
@@ -333,6 +325,41 @@ export function InventoryManager({
       setIsSubmitting(false);
     }
   }
+
+  const handleQuickDeduct = async (batch: BatchWithStatus) => {
+    if (!isClinicVerified || batch.status === "EXPIRED" || batch.quantity_remaining < 1) {
+      return;
+    }
+    setDeductingBatchId(batch.id);
+    setDeductError(null);
+    setSuccessBanner(null);
+    try {
+      const res = await fetch("/api/inventory/deduct", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ batch_id: batch.id, qty: 1 }),
+      });
+      const payload = (await res.json()) as {
+        data?: InventoryBatch;
+        error?: string;
+      };
+      if (!res.ok || !payload.data) {
+        setDeductError(payload.error ?? "Không thể xuất kho lô thuốc.");
+      } else {
+        setBatches((prev) =>
+          prev.map((b) => (b.id === batch.id ? payload.data! : b)),
+        );
+        setSuccessBanner(
+          `Đã xuất 1 đơn vị từ lô ${batch.batch_number}. Số lượng còn lại: ${payload.data.quantity_remaining}.`,
+        );
+        router.refresh();
+      }
+    } catch {
+      setDeductError("Lỗi kết nối khi xuất kho.");
+    } finally {
+      setDeductingBatchId(null);
+    }
+  };
 
   const modalExpiryDaysLeft =
     expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate)
@@ -345,11 +372,11 @@ export function InventoryManager({
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">
-            Kho Lô–Date FEFO
+            Kho thuốc
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Quản trị tồn kho theo từng số lô &amp; hạn dùng. Hệ thống tự động ưu
-            tiên xuất lô hết hạn trước và khóa tuyệt đối lô đã quá hạn.
+            Quản lý từng lô thuốc theo hạn sử dụng. Hệ thống tự động ưu tiên lô
+            sắp hết hạn xuất trước và khóa lô đã quá hạn.
           </p>
         </div>
 
@@ -363,6 +390,41 @@ export function InventoryManager({
           Nhập lô thuốc mới
         </button>
       </div>
+
+      {!isClinicVerified ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-lg border border-[#fecaca] bg-critical-bg p-4 text-sm text-critical-fg sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5">
+            <Lock className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
+            <div>
+              <p className="font-bold">
+                Đang khóa xuất kho — Cơ sở chờ xác minh giấy phép
+              </p>
+              <p className="mt-0.5 text-xs">
+                Vui lòng hoàn tất xác minh giấy phép hoạt động tại trang Hồ sơ
+                pháp lý &amp; Bác sĩ để mở khóa xuất thuốc.
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/clinic-profile"
+            className="shrink-0 rounded-md border border-[#fecaca] bg-bg px-3.5 py-2 text-xs font-bold text-critical-fg hover:bg-bg-subtle"
+          >
+            Mở Hồ sơ pháp lý
+          </Link>
+        </div>
+      ) : null}
+
+      {deductError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-[#fecaca] bg-critical-bg px-4 py-3 text-xs font-semibold text-critical-fg"
+        >
+          {deductError}
+        </div>
+      ) : null}
 
       {dbError ? (
         <div
@@ -391,53 +453,53 @@ export function InventoryManager({
         </div>
       ) : null}
 
-      {/* Thống kê tổng quan kho */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="card bg-bg p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+      {/* Thống kê tổng quan kho dạng lưới phẳng 1px */}
+      <div className="overflow-hidden rounded-lg border border-border bg-border grid gap-px sm:grid-cols-2 lg:grid-cols-4">
+        <div className="bg-surface-highlight p-5">
+          <p className="text-xs font-medium text-ink-muted">
             Tổng tồn còn hạn
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-ink">
-            {summaryStats.totalValidUnits.toLocaleString("vi-VN")}
+          <p className="stat-num mt-2 text-3xl font-bold text-primary">
+            {formatNumberVi(summaryStats.totalValidUnits)}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            Đơn vị thuốc khả dụng trên {summaryStats.totalDrugs} mặt hàng
+            Đơn vị dùng được trên {summaryStats.totalDrugs} loại thuốc
           </p>
         </div>
 
-        <div className="card bg-bg p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+        <div className="bg-bg p-5">
+          <p className="text-xs font-medium text-ink-muted">
             Giá trị tồn còn hạn
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-primary">
+          <p className="stat-num mt-2 font-mono text-2xl font-bold text-ink">
             {formatVnd(summaryStats.totalValidValue)}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            Tính theo giá vốn từng lô khả dụng
+            Tính theo giá nhập của lô còn hạn
           </p>
         </div>
 
-        <div className="card bg-bg p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-            Số lô cận date (&lt;30 ngày)
+        <div className="bg-bg p-5">
+          <p className="text-xs font-medium text-ink-muted">
+            Lô sắp hết hạn (30 ngày)
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-warning-fg">
-            {summaryStats.totalNearExpiryBatches}
+          <p className="stat-num mt-2 text-3xl font-bold text-warning-fg">
+            {formatNumberVi(summaryStats.totalNearExpiryBatches)}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            Được ưu tiên xuất trước theo FEFO
+            Sẽ được tự động ưu tiên xuất trước
           </p>
         </div>
 
-        <div className="card bg-bg p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-            Lô đã hết hạn (Khóa xuất)
+        <div className="bg-bg p-5">
+          <p className="text-xs font-medium text-ink-muted">
+            Lô hết hạn đã khóa
           </p>
-          <p className="mt-2 font-mono text-2xl font-bold text-critical-fg">
-            {summaryStats.totalExpiredBatches}
+          <p className="stat-num mt-2 text-3xl font-bold text-critical-fg">
+            {formatNumberVi(summaryStats.totalExpiredBatches)}
           </p>
           <p className="mt-1 text-xs text-ink-muted">
-            Bị RPC FEFO chặn xuất tự động
+            Đã chặn xuất nhầm cho người bệnh
           </p>
         </div>
       </div>
@@ -479,7 +541,7 @@ export function InventoryManager({
                 : "border-border bg-bg text-ink-muted hover:bg-bg-subtle hover:text-ink"
             }`}
           >
-            Cận date (&lt;30 ngày)
+            Sắp hết hạn (&lt;30 ngày)
           </button>
           <button
             type="button"
@@ -557,12 +619,12 @@ export function InventoryManager({
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                    <div className="rounded-lg border border-border bg-bg-subtle px-3 py-1.5 text-right">
+                    <div className="rounded-md border border-border bg-bg-subtle px-3 py-1.5 text-right">
                       <p className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
                         Tồn còn hạn
                       </p>
-                      <p className="font-mono text-sm font-bold text-ink">
-                        {group.validStockQty.toLocaleString("vi-VN")}{" "}
+                      <p className="stat-num font-mono text-sm font-bold text-ink">
+                        {formatNumberVi(group.validStockQty)}{" "}
                         <span className="text-xs font-normal text-ink-muted">
                           {group.drug.unit}
                         </span>
@@ -572,14 +634,14 @@ export function InventoryManager({
                     {group.nearExpiryBatchCount > 0 ? (
                       <span className="badge badge-warning">
                         <AlertTriangle className="h-3 w-3" aria-hidden />
-                        {group.nearExpiryBatchCount} lô cận date
+                        Cần lưu ý · {group.nearExpiryBatchCount} lô
                       </span>
                     ) : null}
 
                     {group.expiredBatchCount > 0 ? (
                       <span className="badge badge-critical">
                         <Lock className="h-3 w-3" aria-hidden />
-                        {group.expiredBatchCount} lô hết hạn
+                        Đã chặn · {group.expiredBatchCount} lô
                       </span>
                     ) : null}
 
@@ -588,7 +650,7 @@ export function InventoryManager({
                     group.validStockQty > 0 ? (
                       <span className="badge badge-safe">
                         <ShieldCheck className="h-3 w-3" aria-hidden />
-                        Ổn định
+                        An toàn
                       </span>
                     ) : null}
 
@@ -622,14 +684,15 @@ export function InventoryManager({
                         <table className="w-full border-collapse text-left text-xs">
                           <thead>
                             <tr className="border-b border-border bg-bg-subtle text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
-                              <th className="px-4 py-2.5">Thứ tự FEFO</th>
+                              <th className="px-4 py-2.5">Thứ tự xuất trước</th>
                               <th className="px-4 py-2.5">Mã lô</th>
                               <th className="px-4 py-2.5">Hạn sử dụng</th>
-                              <th className="px-4 py-2.5">Tồn / Nhập ban đầu</th>
+                              <th className="px-4 py-2.5">Còn lại / Nhập vào</th>
                               <th className="px-4 py-2.5 text-right">
                                 Giá nhập
                               </th>
                               <th className="px-4 py-2.5">Trạng thái lô</th>
+                              <th className="px-4 py-2.5 text-right">Xuất lẻ</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border bg-bg">
@@ -722,21 +785,38 @@ export function InventoryManager({
                                   <td className="px-4 py-3">
                                     {batch.status === "EXPIRED" ? (
                                       <span className="badge badge-critical">
-                                        Hết hạn
+                                        Đã chặn · Hết hạn
                                       </span>
                                     ) : batch.status === "NEAR_EXPIRY" ? (
                                       <span className="badge badge-warning">
-                                        Cận date
+                                        Cần lưu ý · Cận hạn
                                       </span>
                                     ) : batch.status === "EMPTY" ? (
                                       <span className="badge border border-border bg-bg-subtle text-ink-muted">
-                                        Hết tồn
+                                        Hết hàng
                                       </span>
                                     ) : (
                                       <span className="badge badge-safe">
-                                        Còn hạn tốt
+                                        An toàn
                                       </span>
                                     )}
+                                  </td>
+                                  <td className="px-4 py-3 text-right">
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        !isClinicVerified ||
+                                        batch.status === "EXPIRED" ||
+                                        batch.status === "EMPTY" ||
+                                        deductingBatchId === batch.id
+                                      }
+                                      onClick={() => handleQuickDeduct(batch)}
+                                      className="rounded-md border border-border bg-bg px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-border-accent hover:bg-surface-highlight hover:text-primary disabled:cursor-not-allowed disabled:opacity-45"
+                                    >
+                                      {deductingBatchId === batch.id
+                                        ? "Đang xuất..."
+                                        : "Xuất kho (-1)"}
+                                    </button>
                                   </td>
                                 </tr>
                               );
@@ -768,10 +848,10 @@ export function InventoryManager({
                   id="create-batch-title"
                   className="text-lg font-bold text-ink"
                 >
-                  Nhập lô thuốc mới vào kho FEFO
+                  Nhập lô thuốc mới vào kho
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Tất cả giao dịch nhập lô được ghi vào nhật ký kiểm toán SHA-256.
+                  Mọi lần nhập lô đều được ghi lại trong lịch sử đối soát.
                 </p>
               </div>
               <button
@@ -875,13 +955,13 @@ export function InventoryManager({
               {modalExpiryDaysLeft !== null && modalExpiryDaysLeft < 0 ? (
                 <div className="rounded-lg border border-critical-fg/20 bg-critical-bg px-3 py-2 text-xs text-critical-fg">
                   Lưu ý: Hạn sử dụng đã qua ({Math.abs(modalExpiryDaysLeft)}{" "}
-                  ngày trước). Lô này sẽ bị đánh dấu <strong>Hết hạn</strong>{" "}
-                  và khóa xuất FEFO.
+                  ngày trước). Lô này sẽ được gắn nhãn <strong>Đã chặn</strong>{" "}
+                  và không thể xuất cho người bệnh.
                 </div>
               ) : modalExpiryDaysLeft !== null && modalExpiryDaysLeft < 30 ? (
                 <div className="rounded-lg border border-warning-fg/20 bg-warning-bg px-3 py-2 text-xs text-warning-fg">
-                  Lưu ý: Lô này cận date (còn {modalExpiryDaysLeft} ngày), sẽ
-                  được xếp ưu tiên xuất trước theo FEFO.
+                  Lưu ý: Lô này sắp hết hạn (còn {modalExpiryDaysLeft} ngày), sẽ
+                  được ưu tiên xuất trước.
                 </div>
               ) : null}
 

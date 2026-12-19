@@ -18,6 +18,12 @@ import {
   Zap,
 } from "lucide-react";
 
+import {
+  formatDateTimeVi,
+  formatDateVi,
+  shortenCode,
+  translateAuditActionVi,
+} from "@/lib/format-vi";
 import type { ApiKey, AuditLog, Clinic } from "@/lib/types";
 
 export interface StressBatchOption {
@@ -61,21 +67,6 @@ interface SettingsManagerProps {
   initialAuditLogs: AuditLog[];
   initialBatches: StressBatchOption[];
   recentPrescriptionCodes: string[];
-}
-
-function formatDateTimeVi(iso: string | null): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleString("vi-VN", {
-      hour: "2-digit",
-      minute: "2-digit",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
 }
 
 export function SettingsManager({
@@ -151,7 +142,7 @@ export function SettingsManager({
       } else {
         setClinicMsg({
           type: "ok",
-          text: "Đã cập nhật thông tin cơ sở & cấu hình VietQR thành công.",
+          text: "Đã lưu thông tin phòng khám và tài khoản nhận tiền.",
         });
       }
     } catch {
@@ -175,7 +166,7 @@ export function SettingsManager({
       });
       const data = await res.json();
       if (!res.ok) {
-        setKeyError(data.error ?? "Không thể tạo API key.");
+        setKeyError(data.error ?? "Không thể tạo khóa kết nối.");
       } else {
         setApiKeys((prev) => [data.apiKey as ApiKey, ...prev]);
         setRevealedRawKey(data.rawKey as string);
@@ -183,7 +174,7 @@ export function SettingsManager({
         setNewKeyName("");
       }
     } catch {
-      setKeyError("Lỗi kết nối khi tạo API key.");
+      setKeyError("Lỗi kết nối khi tạo khóa.");
     } finally {
       setCreatingKey(false);
     }
@@ -240,7 +231,7 @@ export function SettingsManager({
         setFhirOutput(text);
       }
     } catch {
-      setFhirError("Lỗi kết nối khi gọi endpoint HL7 FHIR R4.");
+      setFhirError("Lỗi kết nối khi xuất dữ liệu đơn thuốc.");
     } finally {
       setFhirLoading(false);
     }
@@ -253,14 +244,14 @@ export function SettingsManager({
       const res = await fetch("/api/settings/audit-verify");
       const data = await res.json();
       if (!res.ok) {
-        setAuditError(data.error ?? "Không thể kiểm chứng chuỗi băm.");
+        setAuditError(data.error ?? "Không thể kiểm tra lịch sử đối soát.");
       } else {
         const result = data as AuditVerifyResult;
         setAuditResult(result);
         setAuditLogs(result.logs);
       }
     } catch {
-      setAuditError("Lỗi mạng khi kiểm chứng chuỗi băm SHA-256.");
+      setAuditError("Lỗi mạng khi kiểm tra lịch sử đối soát.");
     } finally {
       setVerifyingAudit(false);
     }
@@ -295,7 +286,7 @@ export function SettingsManager({
         );
       }
     } catch {
-      setStressError("Lỗi kết nối khi chạy kiểm thử FEFO nguyên tử.");
+      setStressError("Lỗi kết nối khi kiểm tra trừ kho đồng thời.");
     } finally {
       setRunningStress(false);
     }
@@ -304,16 +295,12 @@ export function SettingsManager({
   return (
     <div className="space-y-6">
       <div>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-border-accent bg-accent px-3 py-1 text-xs font-semibold text-primary">
-          <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-          Quản trị Hệ thống · Bảo mật SHA-256 · Chuẩn HL7 FHIR R4
-        </span>
-        <h1 className="mt-2 text-2xl font-bold tracking-tight text-ink">
-          Cài đặt &amp; Bảo mật Cơ sở
+        <h1 className="text-2xl font-bold tracking-tight text-ink">
+          Lịch sử đối soát &amp; Cài đặt
         </h1>
         <p className="mt-1 text-sm text-ink-muted">
-          Cấu hình VietQR phòng khám, cấp phát khóa tích hợp HL7 FHIR R4, kiểm
-          chứng tính toàn vẹn chuỗi băm nhật ký và kiểm thử khóa lô nguyên tử.
+          Xem toàn bộ thao tác đã ghi nhận, kiểm tra tính toàn vẹn dữ liệu, cài
+          đặt thông tin phòng khám và thử nghiệm trừ kho an toàn.
         </p>
       </div>
 
@@ -324,7 +311,7 @@ export function SettingsManager({
           <div className="flex items-center gap-2">
             <Building2 className="h-4 w-4 text-primary" aria-hidden />
             <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-              1. Thông tin Cơ sở &amp; VietQR
+              1. Thông tin phòng khám &amp; Tài khoản nhận tiền
             </h2>
           </div>
 
@@ -450,7 +437,7 @@ export function SettingsManager({
                   Đang lưu...
                 </>
               ) : (
-                "Lưu cấu hình Cơ sở & VietQR"
+                "Lưu thông tin phòng khám"
               )}
             </button>
           </form>
@@ -462,11 +449,11 @@ export function SettingsManager({
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-primary" aria-hidden />
               <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-                2. API Keys &amp; Liên thông Chuẩn HL7 FHIR R4
+                2. Khóa kết nối &amp; Xuất dữ liệu chuẩn y tế
               </h2>
             </div>
-            <span className="badge bg-accent text-primary border border-border-accent">
-              Chỉ lưu SHA-256
+            <span className="badge border border-border-accent bg-surface-highlight text-primary">
+              Đã mã hóa bảo mật
             </span>
           </div>
 
@@ -488,7 +475,7 @@ export function SettingsManager({
               ) : (
                 <Plus className="h-4 w-4" aria-hidden />
               )}
-              Cấp API Key
+              Tạo khóa mới
             </button>
           </form>
 
@@ -546,7 +533,7 @@ export function SettingsManager({
                       colSpan={4}
                       className="px-3 py-4 text-center text-ink-muted"
                     >
-                      Chưa có API Key nào được cấp.
+                      Chưa có khóa kết nối nào được tạo.
                     </td>
                   </tr>
                 ) : (
@@ -593,11 +580,12 @@ export function SettingsManager({
             <div className="flex items-center gap-2">
               <FileCode2 className="h-4 w-4 text-primary" aria-hidden />
               <h3 className="text-xs font-bold uppercase tracking-wide text-ink">
-                Kiểm thử Trực tiếp Endpoint HL7 FHIR R4 Bundle
+                Kiểm tra xuất dữ liệu đơn thuốc chuẩn liên thông
               </h3>
             </div>
-            <p className="font-mono text-[11px] text-ink-muted">
-              GET /api/fhir/prescription/[code] · Header: x-api-key: agx_live_...
+            <p className="text-[11px] text-ink-muted">
+              Nhập mã đơn và khóa kết nối đã tạo để xem dữ liệu đơn thuốc xuất
+              cho phần mềm bệnh viện khác.
             </p>
             <div className="grid gap-2 sm:grid-cols-3">
               <input
@@ -623,7 +611,7 @@ export function SettingsManager({
                 {fhirLoading ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
                 ) : (
-                  "Xuất FHIR R4 JSON"
+                  "Xuất dữ liệu đơn"
                 )}
               </button>
             </div>
@@ -647,18 +635,17 @@ export function SettingsManager({
           <div className="flex items-center gap-2">
             <Zap className="h-4 w-4 text-primary" aria-hidden />
             <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-              3. Kiểm thử Chống Âm Kho Nguyên Tử (FEFO Concurrency Stress Test)
+              3. Kiểm tra chống âm kho khi nhiều người cùng xuất
             </h2>
           </div>
-          <span className="font-mono text-xs text-ink-muted">
-            RPC: atomic_deduct_batch_unit (PostgreSQL FOR UPDATE)
+          <span className="text-xs text-ink-muted">
+            Khóa số lượng trực tiếp trong kho dữ liệu
           </span>
         </div>
 
         <p className="text-xs text-ink-muted">
-          Bắn đồng thời nhiều yêu cầu trừ kho song song (<code className="font-mono">Promise.all</code>)
-          vào cùng một lô thuốc để chứng minh cơ chế khóa dòng nguyên tử ở mức cơ sở dữ liệu
-          chặn tuyệt đối xuất âm kho và chặn xuất lô hết hạn.
+          Gửi đồng thời nhiều yêu cầu trừ kho vào cùng một lô thuốc để xác nhận
+          kho không bao giờ bị trừ âm và luôn chặn lô đã hết hạn.
         </p>
 
         <div className="grid gap-3 sm:grid-cols-12">
@@ -673,7 +660,7 @@ export function SettingsManager({
             >
               {batches.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.drug_name} — Lô {b.batch_number} (HSD {b.expiry_date}) — Tồn:{" "}
+                  {b.drug_name} — Lô {b.batch_number} (HSD {formatDateVi(b.expiry_date)}) — Còn:{" "}
                   {b.quantity_remaining} {b.is_expired ? "[ĐÃ HẾT HẠN]" : ""}
                 </option>
               ))}
@@ -709,7 +696,7 @@ export function SettingsManager({
               ) : (
                 <>
                   <Activity className="h-4 w-4" aria-hidden />
-                  Chạy Stress Test
+                  Chạy kiểm tra ngay
                 </>
               )}
             </button>
@@ -733,8 +720,8 @@ export function SettingsManager({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm font-bold text-ink">
                 {stressResult.passed_atomic_invariant
-                  ? "ĐẠT BẤT BIẾN NGUYÊN TỬ — 0% ÂM KHO / 0% RACE CONDITION"
-                  : "CẢNH BÁO SAI LỆCH ĐỒNG BỘ"}
+                  ? "ĐẠT AN TOÀN — Không âm kho, không trùng lượt trừ"
+                  : "CẦN LƯU Ý — Phát hiện sai lệch số lượng"}
               </p>
               <span className="font-mono text-xs text-ink-muted">
                 Lô {stressResult.batch_number} · {stressResult.duration_ms} ms
@@ -784,12 +771,12 @@ export function SettingsManager({
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />
               <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-                4. Kiểm chứng Chuỗi băm Nhật ký SHA-256 Bất biến
+                4. Lịch sử đối soát (chống sửa xóa)
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Mỗi bản ghi được nối bằng <code className="font-mono">prev_hash</code> và
-              băm lại toàn bộ từ bản ghi GENESIS để phát hiện mọi hành vi sửa xóa trái phép.
+              Mỗi thao tác được liên kết nối tiếp bằng mã xác nhận riêng để phát
+              hiện ngay nếu có chỉnh sửa hoặc xóa trái phép.
             </p>
           </div>
           <button
@@ -806,7 +793,7 @@ export function SettingsManager({
             ) : (
               <>
                 <RefreshCw className="h-4 w-4" aria-hidden />
-                Kiểm chứng toàn vẹn Chuỗi băm
+                Kiểm tra toàn vẹn lịch sử
               </>
             )}
           </button>
@@ -834,11 +821,11 @@ export function SettingsManager({
             <div>
               <p className="font-bold">
                 {auditResult.valid
-                  ? `CHUỖI BĂM TOÀN VẸN 100% — Đã xác minh ${auditResult.totalChecked} bản ghi nối tiếp từ GENESIS`
-                  : `PHÁT HIỆN ĐỨT GÃY TẠI BẢN GHI #${auditResult.brokenIndex}: ${auditResult.brokenReason}`}
+                  ? `DỮ LIỆU NGUYÊN VẸN — Đã kiểm tra ${auditResult.totalChecked} dòng lịch sử đối soát`
+                  : `PHÁT HIỆN SAI LỆCH TẠI DÒNG #${auditResult.brokenIndex}: ${auditResult.brokenReason}`}
               </p>
               <p className="mt-0.5 font-mono text-[11px] opacity-90">
-                Latest Hash: {auditResult.latestHash}
+                Mã xác nhận mới nhất: {shortenCode(auditResult.latestHash, 12, 8)}
               </p>
             </div>
           </div>
@@ -851,7 +838,7 @@ export function SettingsManager({
                 <th className="px-4 py-2.5">Thời điểm</th>
                 <th className="px-4 py-2.5">Hành động</th>
                 <th className="px-4 py-2.5">Tác nhân</th>
-                <th className="px-4 py-2.5">Prev Hash → Record Hash (SHA-256)</th>
+                <th className="px-4 py-2.5">Mã xác nhận liên tiếp</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -861,20 +848,20 @@ export function SettingsManager({
                     {formatDateTimeVi(log.created_at)}
                   </td>
                   <td className="px-4 py-2.5">
-                    <span className="rounded border border-border bg-bg-subtle px-2 py-0.5 font-mono text-[11px] font-semibold text-ink">
-                      {log.action}
+                    <span className="font-medium text-ink">
+                      {translateAuditActionVi(log.action)}
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-ink">{log.actor_label}</td>
                   <td className="px-4 py-2.5 font-mono text-[11px] text-ink-muted">
                     <span className="text-ink-muted/80">
                       {log.prev_hash === "GENESIS"
-                        ? "GENESIS"
-                        : `${log.prev_hash.slice(0, 10)}…`}
+                        ? "Khởi đầu"
+                        : shortenCode(log.prev_hash, 6, 4)}
                     </span>{" "}
                     →{" "}
                     <span className="font-semibold text-primary">
-                      {log.record_hash.slice(0, 18)}…
+                      {shortenCode(log.record_hash, 10, 6)}
                     </span>
                   </td>
                 </tr>

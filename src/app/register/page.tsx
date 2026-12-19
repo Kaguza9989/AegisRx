@@ -7,7 +7,7 @@ import { RegisterForm } from "./register-form";
 export const metadata: Metadata = {
   title: "Đăng ký tài khoản",
   description:
-    "Tạo tài khoản cơ sở y tế trên AegisRx để tự động khởi tạo kho dược FEFO và kê đơn an toàn.",
+    "Tạo tài khoản phòng khám trên AegisRx để bắt đầu kê đơn an toàn và quản lý kho thuốc.",
 };
 
 export default function RegisterPage() {

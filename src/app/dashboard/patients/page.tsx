@@ -7,7 +7,7 @@ import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
 import type { ActiveIngredient, Patient } from "@/lib/types";
 
 export const metadata: Metadata = {
-  title: "Bệnh nhân & Cảnh báo Dị ứng",
+  title: "Bệnh nhân",
 };
 
 function PatientsSkeleton() {

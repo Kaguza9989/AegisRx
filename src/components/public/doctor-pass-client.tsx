@@ -61,6 +61,7 @@ interface DoctorPassClientProps {
   clinicName: string;
   hasActivePass: boolean;
   expiresAt: string | null;
+  initialRemainingMs: number;
 }
 
 function formatRemaining(ms: number): string {
@@ -77,16 +78,14 @@ export function DoctorPassClient({
   clinicName,
   hasActivePass,
   expiresAt,
+  initialRemainingMs,
 }: DoctorPassClientProps) {
   const [pin, setPin] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [destroyed, setDestroyed] = useState(!hasActivePass);
   const [dossier, setDossier] = useState<VerifiedDossier | null>(null);
-  const [remainingMs, setRemainingMs] = useState<number>(() => {
-    if (!expiresAt) return 0;
-    return Math.max(0, new Date(expiresAt).getTime() - Date.now());
-  });
+  const [remainingMs, setRemainingMs] = useState<number>(initialRemainingMs);
 
   useEffect(() => {
     if (!expiresAt) return;
@@ -123,7 +122,7 @@ export function DoctorPassClient({
         setDossier(data.dossier as VerifiedDossier);
       }
     } catch {
-      setError("Lỗi kết nối máy chủ khi xác thực Doctor Pass.");
+      setError("Lỗi kết nối máy chủ khi kiểm tra mã xem đơn tạm.");
     } finally {
       setLoading(false);
     }
@@ -138,7 +137,7 @@ export function DoctorPassClient({
             className="inline-flex items-center gap-2 text-sm font-bold text-ink hover:text-primary"
           >
             <ShieldCheck className="h-5 w-5 text-primary" aria-hidden />
-            AegisRx · Zero-Trust Doctor Pass
+            AegisRx · Mã xem đơn tạm (15 phút)
           </Link>
           <span className="font-mono text-xs font-semibold text-primary">
             {prescriptionCode}
@@ -159,10 +158,10 @@ export function DoctorPassClient({
 
             {destroyed || remainingMs <= 0 ? (
               <div className="mt-5 rounded-lg border border-critical-fg/30 bg-critical-bg p-4 text-xs text-critical-fg">
-                <p className="font-bold">Thẻ Doctor Pass chưa được cấp hoặc đã tự hủy</p>
+                <p className="font-bold">Mã xem đơn tạm chưa được cấp hoặc đã hết hạn</p>
                 <p className="mt-1">
-                  Để đảm bảo nguyên tắc Zero-Trust, hồ sơ chi tiết chỉ mở khóa bằng mã
-                  PIN 4 số có hiệu lực tối đa 15 phút (và tự hủy nếu nhập sai 5 lần).
+                  Để bảo vệ thông tin sức khỏe, đơn thuốc chỉ mở bằng mã 4 chữ
+                  số có hiệu lực 15 phút (tự hủy nếu nhập sai 5 lần).
                 </p>
               </div>
             ) : (
@@ -211,7 +210,7 @@ export function DoctorPassClient({
                     {loading ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                        Đang xác thực mã băm SHA-256...
+                        Đang kiểm tra mã...
                       </>
                     ) : (
                       <>
@@ -232,7 +231,7 @@ export function DoctorPassClient({
                 <div className="flex items-center gap-2 text-safe-fg">
                   <Unlock className="h-5 w-5" aria-hidden />
                   <p className="text-sm font-bold">
-                    Đã xác thực Doctor Pass — Phiên tra cứu Zero-Trust đang mở
+                    Đã mở đơn bằng mã xem đơn tạm (15 phút)
                   </p>
                 </div>
                 <span className="inline-flex items-center gap-1 rounded-full bg-bg px-3 py-1 font-mono text-xs font-bold text-primary border border-border-accent">
@@ -287,7 +286,7 @@ export function DoctorPassClient({
                   </p>
                   {dossier.prescription.override_reason ? (
                     <p className="mt-1.5 rounded bg-critical-bg px-2.5 py-1.5 text-xs font-semibold text-critical-fg">
-                      Lý do Override lâm sàng: {dossier.prescription.override_reason}
+                      Lý do bác sĩ xác nhận: {dossier.prescription.override_reason}
                     </p>
                   ) : null}
                 </div>
@@ -298,7 +297,7 @@ export function DoctorPassClient({
                 <div className="mb-2 flex items-center gap-1.5">
                   <Pill className="h-4 w-4 text-primary" aria-hidden />
                   <h2 className="text-sm font-bold uppercase text-ink">
-                    Thuốc đang sử dụng &amp; Lô FEFO
+                    Thuốc đang dùng &amp; lô đã xuất
                   </h2>
                 </div>
                 <div className="space-y-2">
@@ -341,7 +340,7 @@ export function DoctorPassClient({
               dossier.prescription.safety_report.alerts.length > 0 ? (
                 <div>
                   <h2 className="mb-2 text-sm font-bold uppercase text-ink">
-                    Báo cáo Kiểm duyệt Dược lý (Safety Report)
+                    Kết quả kiểm tra an toàn thuốc
                   </h2>
                   <div className="space-y-2">
                     {dossier.prescription.safety_report.alerts.map((a) => (
@@ -360,7 +359,9 @@ export function DoctorPassClient({
                                   : "badge-mild"
                             }`}
                           >
-                            {a.severity}
+                            {a.severity === "CRITICAL"
+                              ? "Nguy hiểm"
+                              : "Cần lưu ý"}
                           </span>
                         </div>
                         <p className="mt-1 text-ink-muted">{a.description}</p>

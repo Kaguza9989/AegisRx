@@ -6,9 +6,9 @@ import { DoctorPassClient } from "@/components/public/doctor-pass-client";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const metadata: Metadata = {
-  title: "Thẻ Bác sĩ Zero-Trust (Doctor Pass) — AegisRx",
+  title: "Mã xem đơn tạm (15 phút) — AegisRx",
   description:
-    "Cổng tra cứu lâm sàng khẩn cấp bảo vệ bằng mã PIN 4 số tự hủy sau 15 phút.",
+    "Trang xem nhanh đơn thuốc bằng mã 4 chữ số, tự hết hạn sau 15 phút để bảo vệ riêng tư.",
 };
 
 function DoctorPassSkeleton() {
@@ -46,19 +46,21 @@ async function fetchDoctorPassMeta(shareToken: string) {
     .eq("id", row.clinic_id)
     .maybeSingle<{ name: string }>();
 
+  const nowMs = Date.now();
   const expiresMs = row.doctor_pass_expires_at
     ? new Date(row.doctor_pass_expires_at).getTime()
     : 0;
   const hasActivePass =
     Boolean(row.doctor_pass_pin_hash) &&
     Boolean(row.doctor_pass_expires_at) &&
-    expiresMs > Date.now();
+    expiresMs > nowMs;
 
   return {
     code: row.code,
-    clinicName: clinic?.name ?? "Phòng khám & Nhà thuốc AegisRx",
+    clinicName: clinic?.name ?? "Phòng khám AegisRx",
     hasActivePass,
     expiresAt: hasActivePass ? row.doctor_pass_expires_at : null,
+    initialRemainingMs: hasActivePass ? Math.max(0, expiresMs - nowMs) : 0,
   };
 }
 
@@ -84,6 +86,7 @@ async function DoctorPassLoader({
       clinicName={meta.clinicName}
       hasActivePass={meta.hasActivePass}
       expiresAt={meta.expiresAt}
+      initialRemainingMs={meta.initialRemainingMs}
     />
   );
 }

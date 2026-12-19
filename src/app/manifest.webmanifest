@@ -1,0 +1,26 @@
+{
+  "name": "AegisRx - Quản lý đơn thuốc an toàn",
+  "short_name": "AegisRx",
+  "description": "Phần mềm hỗ trợ kê đơn an toàn & quản lý kho cho phòng khám/nhà thuốc nhỏ, kèm sổ thuốc cho người bệnh.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0284C7",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

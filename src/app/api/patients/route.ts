@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { getClinicSessionContext } from "@/lib/db-server";
+import { serializePatientNotes } from "@/lib/patient-profile";
+import { isMissingSchemaError } from "@/lib/schema-compat";
 import { appendAuditLog } from "@/lib/security/crypto";
 import type { ActiveIngredient, Patient } from "@/lib/types";
 import { zodIssuesToFieldErrors } from "@/lib/validations/auth";
@@ -89,19 +91,30 @@ export async function POST(request: Request) {
     );
   }
 
-  const { full_name, birth_year, weight_kg, phone, allergies, notes } =
-    parsed.data;
+  const {
+    full_name,
+    birth_year,
+    weight_kg,
+    phone,
+    allergies,
+    notes,
+    special_profile,
+  } = parsed.data;
+
+  const serializedNotes = special_profile
+    ? serializePatientNotes(notes, special_profile)
+    : notes ?? "";
 
   const { data: created, error: insertError } = await ctx.db
     .from("patients")
     .insert({
       clinic_id: ctx.clinic.id,
       full_name,
-      birth_year,
-      weight_kg,
-      phone,
+      birth_year: birth_year ?? 1990,
+      weight_kg: weight_kg ?? 55,
+      phone: phone ?? "",
       allergies,
-      notes,
+      notes: serializedNotes,
     })
     .select(PATIENT_COLUMNS)
     .single<Patient>();
@@ -113,6 +126,29 @@ export async function POST(request: Request) {
       },
       { status: 500 },
     );
+  }
+
+  // Đồng bộ cơ hội sang các cột bệnh nhân đặc biệt mới (bỏ qua nếu chưa chạy update_schema.sql)
+  if (special_profile) {
+    try {
+      const { error: syncErr } = await ctx.db
+        .from("patients")
+        .update({
+          guardian_phone: special_profile.guardianPhone ?? "",
+          is_pregnant: Boolean(special_profile.isPregnant),
+          is_breastfeeding: Boolean(special_profile.isBreastfeeding),
+          has_liver_disease: Boolean(special_profile.hasLiverDisease),
+          has_kidney_disease: Boolean(special_profile.hasKidneyDisease),
+          chronic_conditions: special_profile.chronicConditions ?? [],
+        })
+        .eq("id", created.id)
+        .eq("clinic_id", ctx.clinic.id);
+      if (syncErr && !isMissingSchemaError(syncErr)) {
+        void syncErr;
+      }
+    } catch {
+      // Bỏ qua lỗi đồng bộ phụ
+    }
   }
 
   try {

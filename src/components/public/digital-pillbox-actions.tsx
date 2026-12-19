@@ -55,7 +55,7 @@ export function DigitalPillboxActions({
         className="inline-flex items-center gap-1.5 rounded-lg border border-border-accent bg-accent/60 px-3.5 py-2 text-sm font-semibold text-primary hover:bg-accent"
       >
         <KeyRound className="h-4 w-4" aria-hidden />
-        Thẻ Bác sĩ (Doctor Pass)
+        Mã xem đơn tạm (15 phút)
       </Link>
     </div>
   );

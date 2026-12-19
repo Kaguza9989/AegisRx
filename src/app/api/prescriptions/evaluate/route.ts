@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
 import { evaluatePrescriptionSafety } from "@/lib/clinical/safety-engine";
-import { getClinicSessionContext } from "@/lib/db-server";
+import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
 import type { Patient } from "@/lib/types";
 import { zodIssuesToFieldErrors } from "@/lib/validations/auth";
 import { evaluatePrescriptionSchema } from "@/lib/validations/prescription";
@@ -62,6 +62,7 @@ export async function POST(request: Request) {
     );
   }
 
+  const { currentYear } = getVietnamTodayInfo();
   const bundle = await loadClinicalReferenceBundle(ctx.db, ctx.clinic.id);
   const evaluation = evaluatePrescriptionSafety({
     patient,
@@ -70,6 +71,7 @@ export async function POST(request: Request) {
     ingredients: bundle.ingredients,
     drugIngredients: bundle.drugIngredients,
     interactions: bundle.interactions,
+    currentYear,
   });
 
   const drugById = new Map(bundle.drugs.map((d) => [d.id, d]));

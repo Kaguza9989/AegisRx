@@ -1,20 +1,26 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import {
-  AlertOctagon,
-  Clock,
-  CreditCard,
-  FileText,
-  Pill,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
 
-import { DigitalPillboxActions } from "@/components/public/digital-pillbox-actions";
-import type { SafetyReport, ScheduleSlot } from "@/lib/clinical/safety-engine";
+import {
+  ElderlyPillboxView,
+  type DaySessionGroup,
+  type SessionDrugLine,
+} from "@/components/public/elderly-pillbox-view";
+import { PillboxPrivacyGate } from "@/components/public/pillbox-privacy-gate";
+import type { PrintableDrugItem } from "@/components/public/printable-prescription-sheet";
+import { getClinicLegalProfile } from "@/lib/clinic-legal";
+import type { ScheduleSlot } from "@/lib/clinical/safety-engine";
 import { getVietnamTodayInfo } from "@/lib/db-server";
+import { parsePatientProfile } from "@/lib/patient-profile";
+import {
+  extractPrescriptionMeta,
+  getCheckinKey,
+  type DoseCheckinRecord,
+  type DosePeriod,
+} from "@/lib/prescription-meta";
+import { isMissingSchemaError } from "@/lib/schema-compat";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
@@ -26,48 +32,14 @@ import {
 } from "@/lib/types";
 
 export const metadata: Metadata = {
-  title: "Sổ Thuốc Số — AegisRx",
+  title: "Sổ thuốc người bệnh — AegisRx",
   description:
-    "Đơn thuốc điện tử, lịch uống tách giờ và mã thanh toán VietQR từ AegisRx.",
+    "Xem lịch uống thuốc Sáng - Trưa - Tối, nghe đọc hướng dẫn và đánh dấu Đã uống cho người bệnh.",
 };
-
-interface AllocatedBatchEntry {
-  batch_id?: string;
-  batch_number?: string;
-  expiry_date?: string;
-  quantity_taken?: number;
-  quantity?: number;
-}
-
-function formatVnd(amount: number): string {
-  return `${Math.round(amount).toLocaleString("vi-VN")} ₫`;
-}
-
-function formatDateTimeVi(iso: string | null): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleString("vi-VN", {
-      hour: "2-digit",
-      minute: "2-digit",
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
-
-function maskPhone(phone: string | null): string {
-  if (!phone) return "—";
-  const digits = phone.replace(/\s+/g, "");
-  if (digits.length < 7) return digits;
-  return `${digits.slice(0, 3)}****${digits.slice(-3)}`;
-}
 
 function PillboxSkeleton() {
   return (
-    <div className="min-h-screen bg-bg-subtle py-8 px-4">
+    <div className="min-h-screen bg-bg-subtle px-4 py-8">
       <div className="mx-auto max-w-4xl space-y-5">
         <div className="h-10 w-64 rounded-lg bg-border/60" />
         <div className="card h-[560px] bg-bg p-6" />
@@ -76,12 +48,160 @@ function PillboxSkeleton() {
   );
 }
 
+function buildSessionsAndPrintable(
+  items: PrescriptionItem[],
+  drugMap: Map<string, Drug>,
+  scheduleSlots: ScheduleSlot[],
+): { sessions: DaySessionGroup[]; printableItems: PrintableDrugItem[] } {
+  const morning: SessionDrugLine[] = [];
+  const noon: SessionDrugLine[] = [];
+  const evening: SessionDrugLine[] = [];
+
+  const doseCountsByDrug = new Map<
+    string,
+    { m: number; n: number; e: number; meal: string }
+  >();
+
+  if (scheduleSlots.length > 0) {
+    for (const slot of scheduleSlots) {
+      const target =
+        slot.period === "MORNING"
+          ? morning
+          : slot.period === "NOON"
+            ? noon
+            : evening;
+      for (const d of slot.drugs) {
+        target.push({
+          key: `${slot.slot_id}-${d.drug_id}`,
+          brand_name: d.brand_name,
+          dose_text: `${d.dose_units_per_take} ${d.unit}`,
+          instruction: d.meal_instruction,
+          separation_note: d.separation_note,
+        });
+
+        const curr = doseCountsByDrug.get(d.drug_id) ?? {
+          m: 0,
+          n: 0,
+          e: 0,
+          meal: d.meal_instruction,
+        };
+        if (slot.period === "MORNING") curr.m += d.dose_units_per_take;
+        else if (slot.period === "NOON") curr.n += d.dose_units_per_take;
+        else curr.e += d.dose_units_per_take;
+        doseCountsByDrug.set(d.drug_id, curr);
+      }
+    }
+  } else {
+    for (const item of items) {
+      const drug = drugMap.get(item.drug_id);
+      const brand = drug?.brand_name ?? "Thuốc trong đơn";
+      const unit = drug?.unit ?? "viên";
+      const meal =
+        drug?.meal_timing === "BEFORE_MEAL"
+          ? "Uống trước ăn 30 phút"
+          : drug?.meal_timing === "AFTER_MEAL"
+            ? "Uống sau ăn"
+            : "Uống trong hoặc ngoài bữa ăn";
+
+      const doses = Number(item.doses_per_day);
+      const entry = {
+        m: doses >= 1 ? Number(item.dose_units_per_take) : 0,
+        n: doses >= 3 ? Number(item.dose_units_per_take) : 0,
+        e: doses >= 2 ? Number(item.dose_units_per_take) : 0,
+        meal,
+      };
+      doseCountsByDrug.set(item.drug_id, entry);
+
+      if (entry.m > 0) {
+        morning.push({
+          key: `m-${item.id}`,
+          brand_name: brand,
+          dose_text: `${entry.m} ${unit}`,
+          instruction: meal,
+          separation_note: null,
+        });
+      }
+      if (entry.n > 0) {
+        noon.push({
+          key: `n-${item.id}`,
+          brand_name: brand,
+          dose_text: `${entry.n} ${unit}`,
+          instruction: meal,
+          separation_note: null,
+        });
+      }
+      if (entry.e > 0) {
+        evening.push({
+          key: `e-${item.id}`,
+          brand_name: brand,
+          dose_text: `${entry.e} ${unit}`,
+          instruction: meal,
+          separation_note: null,
+        });
+      }
+    }
+  }
+
+  const printableItems: PrintableDrugItem[] = items.map((item) => {
+    const drug = drugMap.get(item.drug_id);
+    const counts = doseCountsByDrug.get(item.drug_id);
+    const fallbackMeal =
+      drug?.meal_timing === "BEFORE_MEAL"
+        ? "Trước ăn 30 phút"
+        : drug?.meal_timing === "AFTER_MEAL"
+          ? "Sau ăn"
+          : "Trong/ngoài bữa ăn";
+    return {
+      id: item.id,
+      brand_name: drug?.brand_name ?? "Thuốc trong đơn",
+      unit: drug?.unit ?? "viên",
+      quantity: Number(item.quantity),
+      dose_units_per_take: Number(item.dose_units_per_take),
+      doses_per_day: Number(item.doses_per_day),
+      days_supply: Number(item.days_supply),
+      morning_dose: counts?.m ?? 0,
+      noon_dose: counts?.n ?? 0,
+      evening_dose: counts?.e ?? 0,
+      meal_instruction: counts?.meal ?? fallbackMeal,
+    };
+  });
+
+  return {
+    sessions: [
+      {
+        period: "MORNING",
+        title: "Buổi sáng",
+        timeHint: "06:30 – 08:30",
+        drugs: morning,
+      },
+      {
+        period: "NOON",
+        title: "Buổi trưa",
+        timeHint: "11:30 – 13:00",
+        drugs: noon,
+      },
+      {
+        period: "EVENING",
+        title: "Buổi tối",
+        timeHint: "17:30 – 21:30",
+        drugs: evening,
+      },
+    ],
+    printableItems,
+  };
+}
+
 async function DigitalPillboxContent({
   paramsPromise,
+  searchParamsPromise,
 }: {
   paramsPromise: Promise<{ shareToken: string }>;
+  searchParamsPromise: Promise<{ print?: string }>;
 }) {
-  const { shareToken } = await paramsPromise;
+  const [{ shareToken }, sp] = await Promise.all([
+    paramsPromise,
+    searchParamsPromise,
+  ]);
   if (!shareToken || shareToken.length < 8) {
     notFound();
   }
@@ -97,7 +217,15 @@ async function DigitalPillboxContent({
     notFound();
   }
 
-  const [clinicRes, patientRes, itemsRes] = await Promise.all([
+  const [
+    clinicRes,
+    patientRes,
+    itemsRes,
+    catalogRes,
+    legalProfile,
+    cookieStore,
+    doseLogsRes,
+  ] = await Promise.all([
     admin
       .from("clinics")
       .select(
@@ -118,14 +246,53 @@ async function DigitalPillboxContent({
         "id, prescription_id, drug_id, quantity, dose_units_per_take, doses_per_day, days_supply, unit_price, allocated_batches",
       )
       .eq("prescription_id", prescription.id),
+    admin
+      .from("drugs")
+      .select("id, code, brand_name, unit")
+      .eq("is_global", true)
+      .order("brand_name", { ascending: true }),
+    getClinicLegalProfile(admin, prescription.clinic_id),
+    cookies(),
+    admin
+      .from("prescription_dose_logs")
+      .select("dose_date, period, taken, taken_at")
+      .eq("prescription_id", prescription.id),
   ]);
 
   const clinic = clinicRes.data;
   const patient = patientRes.data;
+  const isUnlocked =
+    cookieStore.get(`agx_pb_${shareToken}`)?.value === "1" ||
+    sp.print === "1";
+
+  // Lớp bảo mật nhẹ: yêu cầu nhập 4 số cuối SĐT hoặc năm sinh (trừ khi mở in nhanh)
+  if (!isUnlocked && patient) {
+    const phoneDigits = (patient.phone ?? "").replace(/\D/g, "");
+    const { profile } = parsePatientProfile(patient.notes);
+    const guardianDigits = profile.guardianPhone.replace(/\D/g, "");
+    const demoHint =
+      phoneDigits.length >= 4
+        ? phoneDigits.slice(-4)
+        : guardianDigits.length >= 4
+          ? guardianDigits.slice(-4)
+          : patient.birth_year
+            ? String(patient.birth_year)
+            : "1990";
+
+    return (
+      <PillboxPrivacyGate
+        shareToken={shareToken}
+        prescriptionCode={prescription.code}
+        clinicName={clinic?.name ?? "Phòng khám AegisRx"}
+        demoHint={demoHint}
+      />
+    );
+  }
+
   const items = (itemsRes.data ?? []) as PrescriptionItem[];
   const drugIds = Array.from(new Set(items.map((i) => i.drug_id)));
-
   let drugMap = new Map<string, Drug>();
+
   if (drugIds.length > 0) {
     const drugsRes = await admin
       .from("drugs")
@@ -138,349 +305,91 @@ async function DigitalPillboxContent({
     );
   }
 
-  const { currentYear } = getVietnamTodayInfo();
-  const schedulePlan = Array.isArray(prescription.schedule_plan)
+  const { todayStr, currentYear } = getVietnamTodayInfo();
+  const scheduleSlots = Array.isArray(prescription.schedule_plan)
     ? (prescription.schedule_plan as unknown as ScheduleSlot[])
     : [];
-  const safetyReport =
-    prescription.safety_report && typeof prescription.safety_report === "object"
-      ? (prescription.safety_report as unknown as SafetyReport)
-      : null;
+  const baseMeta = extractPrescriptionMeta(prescription.safety_report);
+  const mergedCheckins: Record<string, DoseCheckinRecord> = {
+    ...(baseMeta.dose_checkins ?? {}),
+  };
+  if (!doseLogsRes.error && Array.isArray(doseLogsRes.data)) {
+    for (const row of doseLogsRes.data as Array<{
+      dose_date: string;
+      period: DosePeriod;
+      taken: boolean;
+      taken_at: string;
+    }>) {
+      if (!row.dose_date || !row.period) continue;
+      const key = getCheckinKey(row.dose_date, row.period);
+      const existing = mergedCheckins[key];
+      if (!existing || Date.parse(row.taken_at) >= Date.parse(existing.taken_at)) {
+        mergedCheckins[key] = {
+          taken: Boolean(row.taken),
+          taken_at: row.taken_at,
+        };
+      }
+    }
+  } else if (doseLogsRes.error && !isMissingSchemaError(doseLogsRes.error)) {
+    // Bỏ qua lỗi đọc bảng phụ để không chặn hiển thị Sổ thuốc
+  }
+  const meta = { ...baseMeta, dose_checkins: mergedCheckins };
+  const { sessions, printableItems } = buildSessionsAndPrintable(
+    items,
+    drugMap,
+    scheduleSlots,
+  );
 
   const bankBin = clinic?.bank_bin || "970422";
   const bankAccount = clinic?.bank_account || "0123456789";
   const bankAccountName = clinic?.bank_account_name || "PHONG KHAM AEGISRX";
   const vietQrUrl = `https://img.vietqr.io/image/${encodeURIComponent(bankBin)}-${encodeURIComponent(bankAccount)}-compact2.png?amount=${Math.round(Number(prescription.total_amount))}&addInfo=${encodeURIComponent(`AEGISRX ${prescription.code}`)}&accountName=${encodeURIComponent(bankAccountName)}`;
+  const appBaseUrl = (
+    process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"
+  ).replace(/\/+$/, "");
 
   return (
-    <div className="min-h-screen bg-bg-subtle py-6 px-4 print:bg-white print:p-0">
-      <div className="mx-auto max-w-4xl space-y-5">
-        <div className="no-print flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 text-sm font-bold text-ink"
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-border-accent bg-accent text-primary">
-              <ShieldCheck className="h-4 w-4" aria-hidden />
-            </span>
-            <span>AegisRx · Sổ Thuốc Số</span>
-          </Link>
-          <DigitalPillboxActions shareToken={shareToken} />
-        </div>
-
-        <article className="card overflow-hidden bg-bg print:border-0 print:shadow-none">
-          <header className="border-b border-border bg-accent/40 px-6 py-5 print:bg-white">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-primary">
-                  Sổ Thuốc Số Chuẩn An Toàn Lâm Sàng
-                </p>
-                <h1 className="mt-1 text-xl font-bold text-ink">
-                  {clinic?.name ?? "Phòng khám & Nhà thuốc AegisRx"}
-                </h1>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  {clinic?.address ? `${clinic.address} · ` : ""}
-                  {clinic?.phone
-                    ? `ĐT: ${clinic.phone}`
-                    : "Hệ thống kê đơn an toàn AegisRx"}
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-border-accent bg-bg px-4 py-2.5 text-left sm:text-right">
-                <p className="text-[11px] font-semibold uppercase text-ink-muted">
-                  Mã đơn thuốc
-                </p>
-                <p className="font-mono text-base font-bold text-primary">
-                  {prescription.code}
-                </p>
-                <p className="text-[11px] text-ink-muted">
-                  Xuất lúc:{" "}
-                  {formatDateTimeVi(
-                    prescription.dispensed_at ?? prescription.created_at,
-                  )}
-                </p>
-              </div>
-            </div>
-          </header>
-
-          <div className="space-y-6 p-6">
-            <section className="grid gap-4 rounded-xl border border-border bg-bg-subtle p-4 sm:grid-cols-2">
-              <div>
-                <p className="text-xs font-semibold uppercase text-ink-muted">
-                  Thông tin Bệnh nhân
-                </p>
-                <p className="mt-1 text-base font-bold text-ink">
-                  {patient?.full_name ?? "Bệnh nhân"}
-                </p>
-                <p className="mt-0.5 text-xs text-ink-muted">
-                  Năm sinh: {patient?.birth_year ?? "—"} (
-                  {patient?.birth_year
-                    ? `${currentYear - patient.birth_year} tuổi`
-                    : "—"}
-                  ) · Cân nặng: {patient?.weight_kg ?? "—"} kg · SĐT:{" "}
-                  {maskPhone(patient?.phone ?? null)}
-                </p>
-                {patient?.allergies && patient.allergies.length > 0 ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {patient.allergies.map((a) => (
-                      <span key={a} className="badge badge-critical">
-                        <AlertOctagon className="h-3 w-3" aria-hidden />
-                        Dị ứng: {a}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="sm:border-l sm:border-border sm:pl-4">
-                <p className="text-xs font-semibold uppercase text-ink-muted">
-                  Chẩn đoán &amp; Trạng thái kiểm duyệt
-                </p>
-                <p className="mt-1 text-sm font-medium text-ink">
-                  {prescription.diagnosis_note ||
-                    "Theo chỉ định của bác sĩ điều trị"}
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <span
-                    className={`badge ${
-                      prescription.safety_status === "CRITICAL_OVERRIDE"
-                        ? "badge-critical"
-                        : prescription.safety_status === "WARNING"
-                          ? "badge-warning"
-                          : "badge-safe"
-                    }`}
-                  >
-                    {prescription.safety_status === "CRITICAL_OVERRIDE"
-                      ? "Bác sĩ xác nhận vượt cảnh báo"
-                      : prescription.safety_status === "WARNING"
-                        ? "Có lưu ý tách giờ uống"
-                        : "Đạt chuẩn an toàn dược lý"}
-                  </span>
-                  <span className="badge bg-bg border border-border text-ink-muted">
-                    Xuất kho FEFO
-                  </span>
-                </div>
-              </div>
-            </section>
-
-            <section>
-              <div className="mb-3 flex items-center gap-2">
-                <Pill className="h-4 w-4 text-primary" aria-hidden />
-                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-                  Chi tiết Thuốc &amp; Truy xuất Lô FEFO
-                </h2>
-              </div>
-
-              <div className="overflow-x-auto rounded-lg border border-border">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-border bg-bg-subtle text-xs uppercase text-ink-muted">
-                    <tr>
-                      <th className="px-3.5 py-2.5">#</th>
-                      <th className="px-3.5 py-2.5">
-                        Tên thuốc &amp; Lô xuất kho
-                      </th>
-                      <th className="px-3.5 py-2.5">Cách dùng</th>
-                      <th className="px-3.5 py-2.5 text-right">Số lượng</th>
-                      <th className="px-3.5 py-2.5 text-right">Thành tiền</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {items.map((item, idx) => {
-                      const drug = drugMap.get(item.drug_id);
-                      const batches = Array.isArray(item.allocated_batches)
-                        ? (item.allocated_batches as unknown as AllocatedBatchEntry[])
-                        : [];
-                      const lineTotal =
-                        Number(item.quantity) * Number(item.unit_price);
-
-                      return (
-                        <tr key={item.id}>
-                          <td className="px-3.5 py-3 font-mono text-xs text-ink-muted">
-                            {idx + 1}
-                          </td>
-                          <td className="px-3.5 py-3">
-                            <p className="font-bold text-ink">
-                              {drug?.brand_name ?? "Biệt dược"}
-                            </p>
-                            {batches.length > 0 ? (
-                              <div className="mt-1 flex flex-wrap gap-1.5">
-                                {batches.map((b, bIdx) => (
-                                  <span
-                                    key={b.batch_id ?? `${item.id}-${bIdx}`}
-                                    className="rounded border border-border bg-bg-subtle px-1.5 py-0.5 font-mono text-[11px] text-ink-muted"
-                                  >
-                                    Lô {b.batch_number ?? "—"} · HSD{" "}
-                                    {b.expiry_date ?? "—"} (SL:{" "}
-                                    {b.quantity_taken ??
-                                      b.quantity ??
-                                      item.quantity}
-                                    )
-                                  </span>
-                                ))}
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className="px-3.5 py-3 text-xs text-ink">
-                            Uống{" "}
-                            <strong>
-                              {item.dose_units_per_take}{" "}
-                              {drug?.unit ?? "viên"}
-                            </strong>
-                            /lần × <strong>{item.doses_per_day}</strong>{" "}
-                            lần/ngày × <strong>{item.days_supply}</strong> ngày
-                          </td>
-                          <td className="px-3.5 py-3 text-right font-mono text-xs font-semibold text-ink">
-                            {item.quantity} {drug?.unit ?? "viên"}
-                          </td>
-                          <td className="px-3.5 py-3 text-right font-mono text-xs font-semibold text-ink">
-                            {formatVnd(lineTotal)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                  <tfoot className="border-t border-border bg-bg-subtle">
-                    <tr>
-                      <td
-                        colSpan={4}
-                        className="px-3.5 py-3 text-right text-sm font-bold text-ink"
-                      >
-                        Tổng cộng thanh toán
-                      </td>
-                      <td className="px-3.5 py-3 text-right font-mono text-base font-bold text-primary">
-                        {formatVnd(Number(prescription.total_amount))}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            </section>
-
-            {schedulePlan.length > 0 ? (
-              <section>
-                <div className="mb-3 flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-primary" aria-hidden />
-                  <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-                    Lịch Uống Thuốc Tách Giờ Trong Ngày
-                  </h2>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {schedulePlan.map((slot) => (
-                    <div
-                      key={slot.slot_id}
-                      className="rounded-xl border border-border-accent bg-accent/25 p-3.5 print:border-border print:bg-white"
-                    >
-                      <div className="flex items-center justify-between border-b border-border-accent/60 pb-2">
-                        <span className="font-mono text-base font-bold text-primary">
-                          {slot.time}
-                        </span>
-                        <span className="text-xs font-semibold text-ink-muted">
-                          {slot.label}
-                        </span>
-                      </div>
-                      <ul className="mt-2.5 space-y-2 text-xs">
-                        {slot.drugs.map((d) => (
-                          <li key={`${slot.slot_id}-${d.drug_id}`}>
-                            <div className="flex items-center justify-between font-semibold text-ink">
-                              <span>{d.brand_name}</span>
-                              <span className="font-mono text-primary">
-                                {d.dose_units_per_take} {d.unit}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-ink-muted">
-                              {d.meal_instruction}
-                            </p>
-                            {d.separation_note ? (
-                              <p className="mt-0.5 font-medium text-warning-fg">
-                                ↳ {d.separation_note}
-                              </p>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : null}
-
-            <section className="grid gap-5 md:grid-cols-12">
-              <div className="space-y-3 md:col-span-7">
-                <div className="rounded-xl border border-border bg-bg-subtle p-4">
-                  <div className="flex items-center gap-2 text-primary">
-                    <Sparkles className="h-4 w-4" aria-hidden />
-                    <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-                      Lời dặn dò của Dược sĩ
-                    </h2>
-                  </div>
-                  <div className="mt-2 whitespace-pre-line text-xs leading-relaxed text-ink">
-                    {prescription.counseling_note ||
-                      "Vui lòng uống thuốc đúng liều, đúng khung giờ theo lịch đã chia. Liên hệ ngay với phòng khám nếu xuất hiện dấu hiệu bất thường."}
-                  </div>
-                </div>
-
-                {safetyReport &&
-                safetyReport.alerts &&
-                safetyReport.alerts.length > 0 ? (
-                  <div className="rounded-xl border border-warning-fg/30 bg-warning-bg/35 p-4">
-                    <div className="flex items-center gap-1.5 text-warning-fg">
-                      <FileText className="h-4 w-4" aria-hidden />
-                      <h3 className="text-xs font-bold uppercase">
-                        Lưu ý an toàn đã được bác sĩ kiểm duyệt
-                      </h3>
-                    </div>
-                    <ul className="mt-2 space-y-1.5 text-xs text-ink">
-                      {safetyReport.alerts.map((a) => (
-                        <li key={a.id}>
-                          <strong>{a.title}:</strong> {a.clinical_advice}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="md:col-span-5">
-                <div className="flex h-full flex-col items-center justify-between rounded-xl border border-border-accent bg-bg p-4 text-center">
-                  <div className="flex items-center gap-1.5 text-primary">
-                    <CreditCard className="h-4 w-4" aria-hidden />
-                    <h2 className="text-xs font-bold uppercase tracking-wide">
-                      Thanh toán nhanh VietQR
-                    </h2>
-                  </div>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={vietQrUrl}
-                    alt={`Mã VietQR thanh toán đơn ${prescription.code}`}
-                    className="my-3 h-52 w-52 rounded-lg border border-border object-contain bg-white p-1"
-                  />
-                  <div className="space-y-0.5 text-xs text-ink-muted">
-                    <p className="font-semibold text-ink">{bankAccountName}</p>
-                    <p className="font-mono">
-                      STK: {bankAccount} (BIN {bankBin})
-                    </p>
-                    <p className="font-mono font-bold text-primary">
-                      {formatVnd(Number(prescription.total_amount))}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </section>
-          </div>
-        </article>
-      </div>
-    </div>
+    <ElderlyPillboxView
+      shareToken={shareToken}
+      clinic={clinic}
+      operatingLicenseNumber={legalProfile.operating_license_number}
+      isClinicVerified={legalProfile.verification_status === "VERIFIED"}
+      patient={patient}
+      currentYear={currentYear}
+      prescription={prescription}
+      meta={meta}
+      todayStr={todayStr}
+      sessions={sessions}
+      printableItems={printableItems}
+      catalogDrugs={
+        (catalogRes.data ?? []) as Pick<
+          Drug,
+          "id" | "code" | "brand_name" | "unit"
+        >[]
+      }
+      vietQrUrl={vietQrUrl}
+      bankBin={bankBin}
+      bankAccount={bankAccount}
+      bankAccountName={bankAccountName}
+      pillboxAbsoluteUrl={`${appBaseUrl}/p/${shareToken}`}
+      autoPrint={sp.print === "1"}
+    />
   );
 }
 
 export default function DigitalPillboxPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ shareToken: string }>;
+  searchParams: Promise<{ print?: string }>;
 }) {
   return (
     <Suspense fallback={<PillboxSkeleton />}>
-      <DigitalPillboxContent paramsPromise={params} />
+      <DigitalPillboxContent
+        paramsPromise={params}
+        searchParamsPromise={searchParams}
+      />
     </Suspense>
   );
 }

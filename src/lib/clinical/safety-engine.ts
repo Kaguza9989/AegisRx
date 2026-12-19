@@ -1,3 +1,7 @@
+import {
+  isPediatricOrLowWeight,
+  parsePatientProfile,
+} from "@/lib/patient-profile";
 import type {
   ActiveIngredient,
   Drug,
@@ -13,7 +17,11 @@ export type ClinicalAlertType =
   | "OVERDOSE"
   | "NEAR_MAX_DOSE"
   | "DUPLICATE_INGREDIENT"
-  | "INTERACTION";
+  | "INTERACTION"
+  | "PREGNANCY_LACTATION"
+  | "ORGAN_IMPAIRMENT"
+  | "PEDIATRIC_WEIGHT"
+  | "CHRONIC_DISEASE";
 
 export type OverallSafetyStatus = "SAFE" | "WARNING" | "CRITICAL";
 
@@ -91,12 +99,16 @@ export interface SafetyEngineItem {
 }
 
 export interface SafetyEngineInput {
-  patient: Pick<Patient, "id" | "full_name" | "birth_year" | "weight_kg" | "allergies">;
+  patient: Pick<
+    Patient,
+    "id" | "full_name" | "birth_year" | "weight_kg" | "allergies"
+  > & { notes?: string | null };
   items: SafetyEngineItem[];
   drugs: Drug[];
   ingredients: ActiveIngredient[];
   drugIngredients: DrugIngredient[];
   interactions: IngredientInteraction[];
+  currentYear?: number;
 }
 
 export interface SafetyEngineResult {
@@ -403,6 +415,280 @@ export function evaluatePrescriptionSafety(
     }
   }
 
+  const { profile: specialProfile } = parsePatientProfile(input.patient.notes);
+  const pediatricInfo = isPediatricOrLowWeight(
+    input.patient.birth_year,
+    patientWeight,
+    input.currentYear ?? 2026,
+  );
+
+  // 2d. Quy tắc đặc biệt: Thai kỳ, Cho con bú, Bệnh gan/thận, Bệnh mãn tính & Trẻ em
+  const pregnancyContra = new Set([
+    "IBUPROFEN",
+    "ASPIRIN",
+    "WARFARIN",
+    "CIPROFLOXACIN",
+    "DOXYCYCLINE",
+    "TETRACYCLINE",
+  ]);
+  const breastfeedingContra = new Set([
+    "CIPROFLOXACIN",
+    "ASPIRIN",
+    "WARFARIN",
+    "DOXYCYCLINE",
+    "TETRACYCLINE",
+  ]);
+
+  let pediatricReminderAdded = false;
+
+  for (const [, entry] of ingredientAccum.entries()) {
+    const { ingredient, sources } = entry;
+    const code = ingredient.code.trim().toUpperCase();
+    const dailyMg = roundNumber(entry.dailyMg, 3);
+    const brandNames = sources.map((s) => s.brand_name);
+
+    // Thai kỳ
+    if (specialProfile.isPregnant) {
+      if (pregnancyContra.has(code)) {
+        alerts.push({
+          id: `PREG_${code}`,
+          type: "PREGNANCY_LACTATION",
+          severity: "CRITICAL",
+          title: `Chống chỉ định thai kỳ: ${ingredient.name}`,
+          description: `Bệnh nhân đang mang thai nhưng trong đơn có ${brandNames.join(", ")} chứa ${ingredient.name}. Nhóm hoạt chất này có thể ảnh hưởng xấu đến sự phát triển của thai nhi.`,
+          clinical_advice:
+            "Ngừng sử dụng và đổi sang thuốc an toàn hơn cho phụ nữ mang thai. Chỉ kê khi lợi ích vượt trội nguy cơ và có xác nhận của bác sĩ.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      } else if (code === "CAFFEINE" && dailyMg > 150) {
+        alerts.push({
+          id: `PREG_WARN_${code}`,
+          type: "PREGNANCY_LACTATION",
+          severity: "WARNING",
+          title: `Cần lưu ý khi mang thai: ${ingredient.name}`,
+          description: `Lượng ${ingredient.name} cộng dồn đạt ${dailyMg} mg/ngày ở phụ nữ đang mang thai (khuyến cáo hạn chế dưới 150 mg/ngày).`,
+          clinical_advice:
+            "Cân nhắc đổi sang thuốc giảm đau hạ sốt đơn chất không chứa thành phần kích thích tim mạch.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      }
+    }
+
+    // Cho con bú
+    if (specialProfile.isBreastfeeding) {
+      if (breastfeedingContra.has(code)) {
+        alerts.push({
+          id: `LACT_${code}`,
+          type: "PREGNANCY_LACTATION",
+          severity: "CRITICAL",
+          title: `Chống chỉ định khi cho con bú: ${ingredient.name}`,
+          description: `Bệnh nhân đang cho con bú nhưng đơn có ${brandNames.join(", ")} chứa ${ingredient.name}, có nguy cơ bài tiết qua sữa mẹ gây hại cho bé.`,
+          clinical_advice:
+            "Nên đổi sang lựa chọn an toàn cho bà mẹ đang cho con bú hoặc tư vấn tạm ngừng cho bú trong thời gian dùng thuốc.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      } else if (
+        code === "CHLORPHENIRAMINE" ||
+        (code === "IBUPROFEN" && dailyMg > 1200)
+      ) {
+        alerts.push({
+          id: `LACT_WARN_${code}`,
+          type: "PREGNANCY_LACTATION",
+          severity: "WARNING",
+          title: `Cần lưu ý khi cho con bú: ${ingredient.name}`,
+          description: `${brandNames.join(", ")} có thể gây buồn ngủ hoặc ảnh hưởng nhẹ cho trẻ bú mẹ nếu dùng liều cao kéo dài.`,
+          clinical_advice:
+            "Dùng liều thấp nhất trong thời gian ngắn và theo dõi biểu hiện của trẻ.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      }
+    }
+
+    // Bệnh lý về gan
+    if (specialProfile.hasLiverDisease) {
+      if (code === "PARACETAMOL") {
+        if (dailyMg > 2000) {
+          alerts.push({
+            id: `LIVER_CRIT_${code}`,
+            type: "ORGAN_IMPAIRMENT",
+            severity: "CRITICAL",
+            title: `Nguy hiểm cho người bệnh gan: ${ingredient.name}`,
+            description: `Tổng liều ${dailyMg} mg/ngày vượt ngưỡng an toàn cho người có bệnh lý về gan (tối đa 2.000 mg/ngày).`,
+            clinical_advice:
+              "Giảm liều ngay về dưới 2.000 mg/ngày hoặc bỏ bớt thuốc trùng thành phần.",
+            involved_drugs: brandNames,
+            involved_ingredients: [ingredient.name],
+          });
+        } else {
+          alerts.push({
+            id: `LIVER_WARN_${code}`,
+            type: "ORGAN_IMPAIRMENT",
+            severity: "WARNING",
+            title: `Cần thận trọng với bệnh gan: ${ingredient.name}`,
+            description: `Bệnh nhân có bệnh lý về gan, đang dùng ${dailyMg} mg/ngày ${ingredient.name}.`,
+            clinical_advice:
+              "Chỉ dùng thời gian ngắn nhất có thể và nhắc người bệnh tuyệt đối không uống thêm thuốc hạ sốt ngoài đơn.",
+            involved_drugs: brandNames,
+            involved_ingredients: [ingredient.name],
+          });
+        }
+      } else if (
+        code === "IBUPROFEN" ||
+        code === "ASPIRIN" ||
+        code === "WARFARIN"
+      ) {
+        alerts.push({
+          id: `LIVER_${code}`,
+          type: "ORGAN_IMPAIRMENT",
+          severity: code === "WARFARIN" ? "CRITICAL" : "WARNING",
+          title: `Cần lưu ý với bệnh gan: ${ingredient.name}`,
+          description: `Thuốc ${brandNames.join(", ")} làm tăng nguy cơ chảy máu hoặc gánh nặng chuyển hóa ở người có bệnh gan.`,
+          clinical_advice:
+            "Theo dõi kỹ dấu hiệu bầm tím, đau bụng hoặc vàng da khi sử dụng.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      }
+    }
+
+    // Bệnh lý về thận
+    if (specialProfile.hasKidneyDisease) {
+      if (code === "IBUPROFEN" || code === "ASPIRIN" || code === "METFORMIN") {
+        alerts.push({
+          id: `KIDNEY_CRIT_${code}`,
+          type: "ORGAN_IMPAIRMENT",
+          severity: "CRITICAL",
+          title: `Nguy hiểm cho người bệnh thận: ${ingredient.name}`,
+          description: `Bệnh nhân có bệnh lý về thận nhưng đơn có ${brandNames.join(", ")}. ${
+            code === "METFORMIN"
+              ? "Thuốc có thể gây biến chứng chuyển hóa nguy hiểm khi chức năng thận suy giảm."
+              : "Thuốc giảm đau kháng viêm có thể làm nặng thêm tình trạng suy thận."
+          }`,
+          clinical_advice:
+            "Đổi sang thuốc an toàn cho thận hoặc kiểm tra lại xét nghiệm chức năng thận trước khi kê.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      } else if (
+        (code === "CIPROFLOXACIN" || code === "AMOXICILLIN") &&
+        dailyMg >= 1500
+      ) {
+        alerts.push({
+          id: `KIDNEY_WARN_${code}`,
+          type: "ORGAN_IMPAIRMENT",
+          severity: "WARNING",
+          title: `Cần chỉnh liều cho bệnh thận: ${ingredient.name}`,
+          description: `Liều ${ingredient.name} hiện ở mức ${dailyMg} mg/ngày đối với người có bệnh thận.`,
+          clinical_advice:
+            "Cần cân nhắc giãn khoảng cách giữa các cữ uống hoặc giảm liều theo mức độ lọc thận.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      }
+    }
+
+    // Bệnh mãn tính
+    if (
+      specialProfile.chronicConditions.includes("Dạ dày") &&
+      (code === "IBUPROFEN" || code === "ASPIRIN")
+    ) {
+      alerts.push({
+        id: `CHRONIC_STOMACH_${code}`,
+        type: "CHRONIC_DISEASE",
+        severity: "CRITICAL",
+        title: `Nguy cơ hại dạ dày: ${ingredient.name}`,
+        description: `Bệnh nhân có bệnh lý dạ dày nhưng đang dùng ${brandNames.join(", ")}, dễ gây đau rát hoặc chảy máu dạ dày.`,
+        clinical_advice:
+          "Tránh dùng nhóm giảm đau kháng viêm này; nếu bắt buộc phải uống sau ăn no và có thuốc bảo vệ dạ dày.",
+        involved_drugs: brandNames,
+        involved_ingredients: [ingredient.name],
+      });
+    }
+
+    if (
+      (specialProfile.chronicConditions.includes("Cao huyết áp") ||
+        specialProfile.chronicConditions.includes("Tim mạch")) &&
+      (code === "IBUPROFEN" || code === "CAFFEINE")
+    ) {
+      alerts.push({
+        id: `CHRONIC_CV_${code}`,
+        type: "CHRONIC_DISEASE",
+        severity: "WARNING",
+        title: `Lưu ý với bệnh huyết áp/tim mạch: ${ingredient.name}`,
+        description: `${brandNames.join(", ")} có thể làm tăng nhẹ huyết áp hoặc nhịp tim ở người có bệnh nền tim mạch, huyết áp.`,
+        clinical_advice:
+          "Theo dõi huyết áp thường xuyên khi dùng thuốc và tránh dùng kéo dài nhiều ngày.",
+        involved_drugs: brandNames,
+        involved_ingredients: [ingredient.name],
+      });
+    }
+
+    // Trẻ em (<15 tuổi hoặc <40 kg)
+    if (pediatricInfo.isPediatric) {
+      if (code === "ASPIRIN" || code === "CIPROFLOXACIN") {
+        alerts.push({
+          id: `PED_CRIT_${code}`,
+          type: "PEDIATRIC_WEIGHT",
+          severity: "CRITICAL",
+          title: `Không dùng cho trẻ em: ${ingredient.name}`,
+          description: `Bệnh nhân thuộc nhóm trẻ em/nhẹ cân (${
+            pediatricInfo.age !== null ? `${pediatricInfo.age} tuổi` : ""
+          }${patientWeight ? `, ${patientWeight} kg` : ""}). ${
+            code === "ASPIRIN"
+              ? "Aspirin có nguy cơ gây biến chứng não - gan nguy hiểm ở trẻ em."
+              : "Ciprofloxacin không khuyến cáo dùng thường quy do ảnh hưởng sụn khớp đang phát triển."
+          }`,
+          clinical_advice:
+            "Thay thế ngay bằng thuốc phù hợp lứa tuổi và dạng bào chế dành cho trẻ em.",
+          involved_drugs: brandNames,
+          involved_ingredients: [ingredient.name],
+        });
+      }
+
+      if (code === "PARACETAMOL" && patientWeight && patientWeight < 40) {
+        for (const src of sources) {
+          const item = mergedItemsMap.get(src.drug_id);
+          if (!item) continue;
+          const singleTakeMg =
+            src.amount_mg_per_unit * Number(item.dose_units_per_take);
+          const maxSingleTake = roundNumber(patientWeight * 15, 1);
+          if (singleTakeMg > patientWeight * 20) {
+            alerts.push({
+              id: `PED_DOSE_${src.drug_id}`,
+              type: "PEDIATRIC_WEIGHT",
+              severity: "CRITICAL",
+              title: `Liều mỗi lần quá cao so với cân nặng trẻ (${patientWeight} kg)`,
+              description: `${src.brand_name} có ${singleTakeMg} mg trong 1 lần uống, vượt xa mức chuẩn 10–15 mg/kg/lần (tối đa khoảng ${maxSingleTake} mg/lần cho bé ${patientWeight} kg).`,
+              clinical_advice:
+                "Giảm liều hoặc chuyển sang gói/siro hàm lượng thấp hơn cho trẻ em.",
+              involved_drugs: [src.brand_name],
+              involved_ingredients: [ingredient.name],
+            });
+          }
+        }
+      }
+
+      if (!pediatricReminderAdded) {
+        pediatricReminderAdded = true;
+        alerts.push({
+          id: "PED_WEIGHT_REMINDER",
+          type: "PEDIATRIC_WEIGHT",
+          severity: "WARNING",
+          title: `Cần tính liều theo cân nặng trẻ em${patientWeight ? ` (${patientWeight} kg)` : ""}`,
+          description: `Bệnh nhân dưới 15 tuổi hoặc dưới 40 kg — cần đối chiếu hàm lượng từng cữ uống theo cân nặng thực tế trước khi xuất đơn.`,
+          clinical_advice:
+            "Ưu tiên dạng lỏng, gói pha hoặc chia liều chính xác theo cân nặng thay vì viên người lớn.",
+          involved_drugs: [],
+          involved_ingredients: [],
+        });
+      }
+    }
+  }
+
   // Sắp xếp bảng tổng liều theo % cao nhất lên đầu
   ingredientDoses.sort((a, b) => b.percent_of_max - a.percent_of_max);
 
@@ -636,17 +922,18 @@ export function evaluatePrescriptionSafety(
         : "SAFE";
 
   let summaryText =
-    "Đơn thuốc đạt chuẩn an toàn dược lý. Không phát hiện dị ứng, quá liều hoạt chất hoặc tương tác bất lợi.";
+    "Đơn thuốc an toàn. Không phát hiện dị ứng, trùng hoạt chất, thuốc kỵ nhau hay chống chỉ định đặc biệt.";
   if (overallStatus === "CRITICAL") {
-    summaryText = `Phát hiện ${criticalCount} cảnh báo NGHIÊM TRỌNG. Hệ thống khóa xuất đơn cho tới khi điều chỉnh hoặc bác sĩ xác nhận lý do lâm sàng bắt buộc.`;
+    summaryText = `Phát hiện ${criticalCount} cảnh báo nguy hiểm. Hệ thống chặn xuất đơn cho tới khi đổi thuốc hoặc bác sĩ nhập lý do chuyên môn và tích xác nhận chịu trách nhiệm.`;
   } else if (overallStatus === "WARNING") {
-    summaryText = `Phát hiện ${warningCount + mildCount} lưu ý dược lý (tương tác mức trung bình/nhẹ hoặc cận ngưỡng liều). Vui lòng hướng dẫn bệnh nhân tuân thủ lịch tách giờ.`;
+    summaryText = `Phát hiện ${warningCount + mildCount} điểm cần lưu ý. Vui lòng nhập lý do chuyên môn và xác nhận chịu trách nhiệm nếu giữ nguyên đơn thuốc.`;
   }
 
   return {
     safety_report: {
       overall_status: overallStatus,
-      requires_override: overallStatus === "CRITICAL",
+      requires_override:
+        overallStatus === "CRITICAL" || overallStatus === "WARNING",
       summary_text: summaryText,
       alerts,
       ingredient_doses: ingredientDoses,

@@ -52,7 +52,12 @@ export async function proxy(request: NextRequest) {
     return supabaseResponse;
   }
 
-  if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
+  if (
+    pathname === "/dashboard" ||
+    pathname.startsWith("/dashboard/") ||
+    pathname === "/clinic-profile" ||
+    pathname.startsWith("/clinic-profile/")
+  ) {
     if (!user) {
       const loginUrl = new URL("/login", request.url);
       loginUrl.searchParams.set("next", pathname);

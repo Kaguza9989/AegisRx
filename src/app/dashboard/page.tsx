@@ -4,52 +4,38 @@ import { Suspense } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Boxes,
   CalendarClock,
   CheckCircle2,
-  ClipboardCheck,
+  ClipboardList,
   FilePlus2,
-  Fingerprint,
-  PackageX,
+  Lock,
+  PackagePlus,
   ShieldAlert,
-  Wallet,
+  Users,
 } from "lucide-react";
 
+import {
+  OverviewTrendChart,
+  type TrendPoint,
+} from "@/components/dashboard/overview-trend-chart";
 import { getOrBootstrapClinic } from "@/lib/bootstrap-clinic";
+import { fetchClinicCatalogDrugs } from "@/lib/db-server";
+import {
+  formatDateVi,
+  formatNumberVi,
+  formatVnd,
+} from "@/lib/format-vi";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
-import type { AuditLog, Drug, InventoryBatch, Prescription } from "@/lib/types";
+import {
+  PRESCRIPTION_PUBLIC_COLUMNS,
+  type Drug,
+  type InventoryBatch,
+  type Prescription,
+} from "@/lib/types";
 
-function formatVnd(amount: number): string {
-  return new Intl.NumberFormat("vi-VN", {
-    style: "currency",
-    currency: "VND",
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
-
-function formatDateVi(dateStr: string): string {
-  const parts = dateStr.split("-");
-  if (parts.length !== 3) return dateStr;
-  return `${parts[2]}/${parts[1]}/${parts[0]}`;
-}
-
-function formatDateTimeVi(isoStr: string): string {
-  const dt = new Date(isoStr);
-  if (Number.isNaN(dt.getTime())) return isoStr;
-  return new Intl.DateTimeFormat("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(dt);
-}
-
-function shortenHash(hash: string): string {
-  if (hash.length <= 16) return hash;
-  return `${hash.slice(0, 10)}…${hash.slice(-6)}`;
-}
+const LOW_STOCK_THRESHOLD = 30;
 
 function diffDaysFromToday(expiryDateStr: string, todayStr: string): number {
   const expMs = Date.parse(`${expiryDateStr}T00:00:00Z`);
@@ -57,37 +43,23 @@ function diffDaysFromToday(expiryDateStr: string, todayStr: string): number {
   return Math.round((expMs - todayMs) / (1000 * 60 * 60 * 24));
 }
 
-function translateAuditAction(action: string): string {
-  const map: Record<string, string> = {
-    CLINIC_INITIALIZED: "Khởi tạo cơ sở & dữ liệu mẫu",
-    PRESCRIPTION_CREATED: "Tạo đơn thuốc mới",
-    PRESCRIPTION_DISPENSED: "Xuất thuốc FEFO",
-    PRESCRIPTION_CANCELLED: "Hủy đơn thuốc",
-    BATCH_CREATED: "Nhập lô thuốc mới",
-    BATCH_DEDUCTED: "Xuất lẻ lô thuốc",
-    PATIENT_CREATED: "Thêm hồ sơ bệnh nhân",
-    DOCTOR_PASS_CREATED: "Cấp mã PIN Doctor Pass",
-    API_KEY_CREATED: "Tạo API Key liên thông",
-  };
-  return map[action] ?? action;
+function toVietnamDateStr(isoStr: string): string {
+  const ms = Date.parse(isoStr);
+  if (Number.isNaN(ms)) return "";
+  return new Date(ms + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function formatDayMonthShort(dateStr: string): string {
+  const parts = dateStr.split("-");
+  if (parts.length !== 3) return dateStr;
+  return `${parts[2]}/${parts[1]}`;
 }
 
 function OverviewSkeleton() {
   return (
-    <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {[1, 2, 3, 4].map((idx) => (
-          <div key={idx} className="card h-32 bg-bg p-5">
-            <div className="h-3.5 w-32 rounded bg-bg-subtle" />
-            <div className="mt-4 h-8 w-24 rounded bg-bg-subtle" />
-            <div className="mt-3 h-3 w-40 rounded bg-bg-subtle" />
-          </div>
-        ))}
-      </div>
-      <div className="grid gap-6 lg:grid-cols-12">
-        <div className="card h-72 bg-bg p-6 lg:col-span-7" />
-        <div className="card h-72 bg-bg p-6 lg:col-span-5" />
-      </div>
+    <div className="grid gap-5 lg:grid-cols-12">
+      <div className="card h-[440px] bg-bg p-5 lg:col-span-4" />
+      <div className="card h-[440px] bg-bg p-5 lg:col-span-8" />
     </div>
   );
 }
@@ -101,6 +73,24 @@ async function getWorkingDb() {
   return createClient();
 }
 
+interface PriorityBatchAlert {
+  id: string;
+  drugName: string;
+  batchNumber: string;
+  expiryDate: string;
+  quantityRemaining: number;
+  unit: string;
+  daysLeft: number;
+}
+
+interface PriorityPrescriptionAlert {
+  id: string;
+  code: string;
+  patientName: string;
+  safetyStatus: Prescription["safety_status"];
+  shareToken: string | null;
+}
+
 async function DashboardOverviewData() {
   const boot = await getOrBootstrapClinic();
   if (!boot) {
@@ -109,7 +99,7 @@ async function DashboardOverviewData() {
 
   const { clinic, seededNow, dbError } = boot;
 
-  // Mốc thời gian theo múi giờ Việt Nam (+07:00) — chỉ chạy lúc request bên trong Suspense
+  // Mốc thời gian theo múi giờ Việt Nam (+07:00), chỉ chạy bên trong Suspense
   const now = new Date();
   const vnNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
   const todayStr = vnNow.toISOString().slice(0, 10);
@@ -118,87 +108,66 @@ async function DashboardOverviewData() {
   vnIn30Days.setUTCDate(vnIn30Days.getUTCDate() + 30);
   const in30DaysStr = vnIn30Days.toISOString().slice(0, 10);
 
-  const startOfTodayIso = new Date(`${todayStr}T00:00:00+07:00`).toISOString();
-  const vnTomorrow = new Date(vnNow.getTime());
-  vnTomorrow.setUTCDate(vnTomorrow.getUTCDate() + 1);
-  const tomorrowStr = vnTomorrow.toISOString().slice(0, 10);
-  const startOfTomorrowIso = new Date(
-    `${tomorrowStr}T00:00:00+07:00`,
-  ).toISOString();
+  // 7 ngày gần nhất cho biểu đồ đường
+  const last7DateStrings: string[] = [];
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const d = new Date(vnNow.getTime());
+    d.setUTCDate(d.getUTCDate() - offset);
+    last7DateStrings.push(d.toISOString().slice(0, 10));
+  }
 
+  let totalPrescriptions = 0;
+  let totalDispensedCount = 0;
+  let safeDispensedCount = 0;
+  let warnedPrescriptionCount = 0;
   let dispensedTodayCount = 0;
-  let warningCount = 0;
-  let criticalOverrideCount = 0;
+  let todayRevenueVnd = 0;
   let nearExpiryCount = 0;
   let expiredCount = 0;
   let validInventoryValue = 0;
-  let alertBatches: Array<
-    Pick<
-      InventoryBatch,
-      "id" | "drug_id" | "batch_number" | "expiry_date" | "quantity_remaining"
-    > & {
-      drugCode: string;
-      drugName: string;
-      unit: string;
-      daysLeft: number;
-    }
-  > = [];
-  let recentAudits: AuditLog[] = [];
+  let lowStockDrugsCount = 0;
+  let totalPatientsCount = 0;
+
+  const trendByDate = new Map<string, { prescriptions: number; alerts: number }>();
+  for (const dStr of last7DateStrings) {
+    trendByDate.set(dStr, { prescriptions: 0, alerts: 0 });
+  }
+
+  let expiredBatches: PriorityBatchAlert[] = [];
+  let nearExpiryBatches: PriorityBatchAlert[] = [];
+  let flaggedPrescriptions: PriorityPrescriptionAlert[] = [];
 
   if (!dbError) {
     const db = await getWorkingDb();
 
-    const [
-      dispensedTodayRes,
-      safetyPrescriptionsRes,
-      batchesRes,
-      auditsRes,
-    ] = await Promise.all([
-      db
-        .from("prescriptions")
-        .select("id", { count: "exact", head: true })
-        .eq("clinic_id", clinic.id)
-        .eq("status", "DISPENSED")
-        .gte("dispensed_at", startOfTodayIso)
-        .lt("dispensed_at", startOfTomorrowIso),
-      db
-        .from("prescriptions")
-        .select("id, safety_status")
-        .eq("clinic_id", clinic.id)
-        .in("safety_status", ["WARNING", "CRITICAL_OVERRIDE"]),
-      db
-        .from("inventory_batches")
-        .select(
-          "id, drug_id, batch_number, expiry_date, quantity_remaining, cost_price",
-        )
-        .eq("clinic_id", clinic.id)
-        .gt("quantity_remaining", 0)
-        .order("expiry_date", { ascending: true }),
-      db
-        .from("audit_logs")
-        .select(
-          "id, clinic_id, actor_label, action, entity_type, entity_id, payload, prev_hash, record_hash, created_at",
-        )
-        .eq("clinic_id", clinic.id)
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: false })
-        .limit(5),
-    ]);
+    const [prescriptionsRes, patientsRes, batchesRes, catalogDrugs] =
+      await Promise.all([
+        db
+          .from("prescriptions")
+          .select(PRESCRIPTION_PUBLIC_COLUMNS)
+          .eq("clinic_id", clinic.id)
+          .order("created_at", { ascending: false })
+          .limit(200),
+        db
+          .from("patients")
+          .select("id, full_name")
+          .eq("clinic_id", clinic.id),
+        db
+          .from("inventory_batches")
+          .select(
+            "id, drug_id, batch_number, expiry_date, quantity_remaining, cost_price",
+          )
+          .eq("clinic_id", clinic.id)
+          .gt("quantity_remaining", 0)
+          .order("expiry_date", { ascending: true }),
+        fetchClinicCatalogDrugs(db, clinic.id),
+      ]);
 
-    dispensedTodayCount = dispensedTodayRes.count ?? 0;
-
-    const safetyList = (safetyPrescriptionsRes.data ?? []) as Pick<
-      Prescription,
-      "id" | "safety_status"
-    >[];
-    for (const rx of safetyList) {
-      if (rx.safety_status === "CRITICAL_OVERRIDE") {
-        criticalOverrideCount += 1;
-      } else if (rx.safety_status === "WARNING") {
-        warningCount += 1;
-      }
-    }
-
+    const prescriptions = (prescriptionsRes.data ?? []) as Prescription[];
+    const patients = (patientsRes.data ?? []) as Array<{
+      id: string;
+      full_name: string;
+    }>;
     const batches = (batchesRes.data ?? []) as Pick<
       InventoryBatch,
       | "id"
@@ -209,76 +178,136 @@ async function DashboardOverviewData() {
       | "cost_price"
     >[];
 
-    const flaggedRaw: typeof batches = [];
+    totalPatientsCount = patients.length;
+    totalPrescriptions = prescriptions.length;
+
+    const patientNameMap = new Map(patients.map((p) => [p.id, p.full_name]));
+    const drugMap = new Map<string, Drug>(catalogDrugs.map((d) => [d.id, d]));
+
+    // Tổng hợp số liệu đơn thuốc & dữ liệu biểu đồ 7 ngày
+    for (const rx of prescriptions) {
+      const rxDate = toVietnamDateStr(rx.dispensed_at ?? rx.created_at);
+      const isAlert =
+        rx.safety_status === "WARNING" ||
+        rx.safety_status === "CRITICAL_OVERRIDE";
+
+      if (rx.status === "DISPENSED") {
+        totalDispensedCount += 1;
+        if (rx.safety_status === "SAFE") {
+          safeDispensedCount += 1;
+        }
+        if (rxDate === todayStr) {
+          dispensedTodayCount += 1;
+          todayRevenueVnd += Number(rx.total_amount ?? 0);
+        }
+      }
+
+      if (isAlert) {
+        warnedPrescriptionCount += 1;
+      }
+
+      const trendBucket = trendByDate.get(rxDate);
+      if (trendBucket) {
+        trendBucket.prescriptions += 1;
+        if (isAlert) {
+          trendBucket.alerts += 1;
+        }
+      }
+    }
+
+    flaggedPrescriptions = prescriptions
+      .filter(
+        (rx) =>
+          rx.safety_status === "WARNING" ||
+          rx.safety_status === "CRITICAL_OVERRIDE",
+      )
+      .slice(0, 4)
+      .map((rx) => ({
+        id: rx.id,
+        code: rx.code,
+        patientName: patientNameMap.get(rx.patient_id) ?? "Bệnh nhân",
+        safetyStatus: rx.safety_status,
+        shareToken: rx.share_token,
+      }));
+
+    // Tổng hợp số liệu lô thuốc & thuốc sắp hết tồn
+    const validStockByDrug = new Map<string, number>();
     for (const batch of batches) {
+      const drug = drugMap.get(batch.drug_id);
+      const daysLeft = diffDaysFromToday(batch.expiry_date, todayStr);
+      const alertRow: PriorityBatchAlert = {
+        id: batch.id,
+        drugName: drug?.brand_name ?? "Thuốc trong kho",
+        batchNumber: batch.batch_number,
+        expiryDate: batch.expiry_date,
+        quantityRemaining: Number(batch.quantity_remaining),
+        unit: drug?.unit ?? "đơn vị",
+        daysLeft,
+      };
+
       if (batch.expiry_date >= todayStr) {
         validInventoryValue +=
           Number(batch.quantity_remaining) * Number(batch.cost_price);
+        validStockByDrug.set(
+          batch.drug_id,
+          (validStockByDrug.get(batch.drug_id) ?? 0) +
+            Number(batch.quantity_remaining),
+        );
       }
 
       if (batch.expiry_date < todayStr) {
         expiredCount += 1;
-        flaggedRaw.push(batch);
+        expiredBatches.push(alertRow);
       } else if (batch.expiry_date < in30DaysStr) {
         nearExpiryCount += 1;
-        flaggedRaw.push(batch);
+        nearExpiryBatches.push(alertRow);
       }
     }
 
-    const drugIds = Array.from(new Set(flaggedRaw.map((b) => b.drug_id)));
-    const drugMap = new Map<
-      string,
-      Pick<Drug, "id" | "code" | "brand_name" | "unit">
-    >();
-
-    if (drugIds.length > 0) {
-      const { data: drugsData } = await db
-        .from("drugs")
-        .select("id, code, brand_name, unit")
-        .in("id", drugIds);
-
-      for (const drug of (drugsData ?? []) as Pick<
-        Drug,
-        "id" | "code" | "brand_name" | "unit"
-      >[]) {
-        drugMap.set(drug.id, drug);
+    // Đếm thuốc trong danh mục sắp hết tồn kho còn hạn (<= 30 đơn vị)
+    for (const drug of catalogDrugs) {
+      const validQty = validStockByDrug.get(drug.id) ?? 0;
+      if (validQty <= LOW_STOCK_THRESHOLD) {
+        lowStockDrugsCount += 1;
       }
     }
 
-    alertBatches = flaggedRaw.map((batch) => {
-      const drug = drugMap.get(batch.drug_id);
-      return {
-        id: batch.id,
-        drug_id: batch.drug_id,
-        batch_number: batch.batch_number,
-        expiry_date: batch.expiry_date,
-        quantity_remaining: batch.quantity_remaining,
-        drugCode: drug?.code ?? "—",
-        drugName: drug?.brand_name ?? "Thuốc trong danh mục",
-        unit: drug?.unit ?? "đơn vị",
-        daysLeft: diffDaysFromToday(batch.expiry_date, todayStr),
-      };
-    });
-
-    recentAudits = (auditsRes.data ?? []) as AuditLog[];
+    expiredBatches = expiredBatches.slice(0, 3);
+    nearExpiryBatches = nearExpiryBatches.slice(0, 4);
   }
 
-  const totalAlertsCount = warningCount + criticalOverrideCount;
+  const safeRatePercent =
+    totalDispensedCount > 0
+      ? Math.round((safeDispensedCount / totalDispensedCount) * 100)
+      : totalPrescriptions > 0
+        ? Math.round((safeDispensedCount / totalPrescriptions) * 100)
+        : 100;
+
+  const trendData: TrendPoint[] = last7DateStrings.map((dateStr) => {
+    const bucket = trendByDate.get(dateStr) ?? { prescriptions: 0, alerts: 0 };
+    return {
+      label: formatDayMonthShort(dateStr),
+      prescriptions: bucket.prescriptions,
+      alerts: bucket.alerts,
+    };
+  });
+
+  const totalActionNeeded =
+    expiredCount + nearExpiryCount + warnedPrescriptionCount;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {seededNow ? (
-        <div className="flex items-start gap-3 rounded-xl border border-safe-fg/20 bg-safe-bg px-4 py-3.5 text-sm text-safe-fg">
+        <div className="flex items-start gap-3 rounded-lg border border-[#bbf7d0] bg-safe-bg px-4 py-3 text-sm text-safe-fg">
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
           <div>
             <p className="font-semibold">
-              Đã tự động khởi tạo cơ sở mẫu cho lần đăng nhập đầu tiên!
+              Đã tạo sẵn dữ liệu mẫu cho lần đầu đăng nhập
             </p>
             <p className="mt-0.5 text-xs">
-              Hệ thống đã tạo sẵn <strong>{clinic.name}</strong>, 3 hồ sơ bệnh
-              nhân mẫu (bao gồm ca dị ứng Amoxicillin và ca tim mạch), các lô
-              thuốc FEFO (cận date, hạn dài, đã hết hạn) và nhật ký SHA-256 đầu
-              tiên.
+              Hệ thống đã chuẩn bị sẵn <strong>{clinic.name}</strong>, 3 hồ sơ
+              bệnh nhân (có ca dị ứng thuốc) và các lô thuốc sắp hết hạn, quá
+              hạn để bạn dùng thử ngay.
             </p>
           </div>
         </div>
@@ -287,252 +316,461 @@ async function DashboardOverviewData() {
       {dbError ? (
         <div
           role="alert"
-          className="rounded-xl border border-critical-fg/25 bg-critical-bg p-4 text-sm text-critical-fg"
+          className="rounded-lg border border-[#fecaca] bg-critical-bg p-4 text-sm text-critical-fg"
         >
-          <p className="font-bold">Cần cấp quyền truy cập bảng Supabase</p>
+          <p className="font-bold">Chưa kết nối được dữ liệu phòng khám</p>
           <p className="mt-1 text-xs leading-5">{dbError}</p>
         </div>
       ) : null}
 
-      {/* 4 Thẻ KPI */}
-      <section aria-label="Chỉ số vận hành hôm nay">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="card bg-bg p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                Đơn đã xuất hôm nay
-              </span>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-primary">
-                <ClipboardCheck className="h-4 w-4" aria-hidden />
+      {/* Bố cục 2 cột phẳng chia ô kẻ mảnh */}
+      <div className="grid gap-5 lg:grid-cols-12">
+        {/* CỘT TRÁI: Cảnh báo cần xử lý ngay + Tóm tắt hoạt động trong ngày */}
+        <div className="flex flex-col gap-5 lg:col-span-4">
+          <section className="card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border bg-surface-highlight px-4 py-3.5">
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className="h-4 w-4 text-warning-fg"
+                  aria-hidden
+                />
+                <h2 className="text-sm font-bold text-ink">
+                  Cảnh báo cần xử lý ngay
+                </h2>
               </div>
+              <span
+                className={`badge ${
+                  expiredCount > 0
+                    ? "badge-critical"
+                    : totalActionNeeded > 0
+                      ? "badge-warning"
+                      : "badge-safe"
+                }`}
+              >
+                {totalActionNeeded > 0
+                  ? `${totalActionNeeded} mục`
+                  : "An toàn"}
+              </span>
             </div>
-            <p className="mt-3 font-mono text-3xl font-bold text-ink">
-              {dispensedTodayCount}
-            </p>
-            <p className="mt-1.5 text-xs text-ink-muted">
-              Ngày {formatDateVi(todayStr)} · Trạng thái DISPENSED
-            </p>
-          </div>
 
-          <div className="card bg-bg p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                Cảnh báo dược lý đã ghi nhận
-              </span>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-warning-bg text-warning-fg">
-                <ShieldAlert className="h-4 w-4" aria-hidden />
+            {expiredBatches.length === 0 &&
+            nearExpiryBatches.length === 0 &&
+            flaggedPrescriptions.length === 0 ? (
+              <div className="px-5 py-10 text-center">
+                <CheckCircle2
+                  className="mx-auto h-7 w-7 text-safe-fg"
+                  aria-hidden
+                />
+                <p className="mt-2 text-sm font-semibold text-ink">
+                  Không có cảnh báo gấp
+                </p>
+                <p className="mt-1 text-xs text-ink-muted">
+                  Tất cả lô thuốc đang còn hạn tốt và chưa có đơn cần lưu ý.
+                </p>
               </div>
-            </div>
-            <p className="mt-3 font-mono text-3xl font-bold text-ink">
-              {totalAlertsCount}
-            </p>
-            <p className="mt-1.5 text-xs text-ink-muted">
-              <span className="font-mono font-semibold text-critical-fg">
-                {criticalOverrideCount}
-              </span>{" "}
-              vượt cảnh báo nặng ·{" "}
-              <span className="font-mono font-semibold text-warning-fg">
-                {warningCount}
-              </span>{" "}
-              cảnh báo
-            </p>
-          </div>
+            ) : (
+              <div className="divide-y divide-border">
+                {expiredBatches.map((batch) => (
+                  <div key={batch.id} className="bg-bg px-4 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-ink">
+                          {batch.drugName}
+                        </p>
+                        <p className="mt-0.5 text-xs text-ink-muted">
+                          Lô{" "}
+                          <span className="font-mono font-semibold text-ink">
+                            {batch.batchNumber}
+                          </span>{" "}
+                          · Hết hạn {formatDateVi(batch.expiryDate)} · Tồn{" "}
+                          {batch.quantityRemaining} {batch.unit}
+                        </p>
+                      </div>
+                      <span className="badge badge-critical shrink-0">
+                        <Lock className="h-3 w-3" aria-hidden />
+                        Đã chặn
+                      </span>
+                    </div>
+                    <div className="mt-2">
+                      <Link
+                        href="/dashboard/inventory"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover"
+                      >
+                        Kiểm tra kho thuốc
+                        <ArrowRight className="h-3 w-3" aria-hidden />
+                      </Link>
+                    </div>
+                  </div>
+                ))}
 
-          <div className="card bg-bg p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                Lô cận date (&lt;30 ngày)
-              </span>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-mild-bg text-mild-fg">
-                <CalendarClock className="h-4 w-4" aria-hidden />
-              </div>
-            </div>
-            <p className="mt-3 font-mono text-3xl font-bold text-ink">
-              {nearExpiryCount}
-            </p>
-            <p className="mt-1.5 text-xs text-ink-muted">
-              Kèm{" "}
-              <span className="font-mono font-semibold text-critical-fg">
-                {expiredCount}
-              </span>{" "}
-              lô đã hết hạn bị FEFO chặn
-            </p>
-          </div>
+                {nearExpiryBatches.map((batch) => (
+                  <div key={batch.id} className="bg-bg px-4 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-ink">
+                          {batch.drugName}
+                        </p>
+                        <p className="mt-0.5 text-xs text-ink-muted">
+                          Lô{" "}
+                          <span className="font-mono font-semibold text-ink">
+                            {batch.batchNumber}
+                          </span>{" "}
+                          · Còn {batch.daysLeft} ngày · Tồn{" "}
+                          {batch.quantityRemaining} {batch.unit}
+                        </p>
+                      </div>
+                      <span className="badge badge-warning shrink-0">
+                        Cần lưu ý
+                      </span>
+                    </div>
+                    <div className="mt-2">
+                      <Link
+                        href="/dashboard/inventory"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover"
+                      >
+                        Xem lô sắp hết hạn
+                        <ArrowRight className="h-3 w-3" aria-hidden />
+                      </Link>
+                    </div>
+                  </div>
+                ))}
 
-          <div className="card bg-bg p-5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                Tổng giá trị tồn kho còn hạn
-              </span>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-safe-bg text-safe-fg">
-                <Wallet className="h-4 w-4" aria-hidden />
+                {flaggedPrescriptions.map((rx) => (
+                  <div key={rx.id} className="bg-bg px-4 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-ink">
+                          Đơn {rx.code} — {rx.patientName}
+                        </p>
+                        <p className="mt-0.5 text-xs text-ink-muted">
+                          {rx.safetyStatus === "CRITICAL_OVERRIDE"
+                            ? "Đơn có cảnh báo nguy hiểm đã được bác sĩ xác nhận"
+                            : "Đơn có lưu ý liều dùng hoặc tách giờ uống"}
+                        </p>
+                      </div>
+                      <span
+                        className={`badge shrink-0 ${
+                          rx.safetyStatus === "CRITICAL_OVERRIDE"
+                            ? "badge-critical"
+                            : "badge-warning"
+                        }`}
+                      >
+                        {rx.safetyStatus === "CRITICAL_OVERRIDE"
+                          ? "Nguy hiểm"
+                          : "Cần lưu ý"}
+                      </span>
+                    </div>
+                    <div className="mt-2">
+                      <Link
+                        href={
+                          rx.shareToken
+                            ? `/p/${rx.shareToken}`
+                            : "/dashboard/prescribe"
+                        }
+                        target={rx.shareToken ? "_blank" : undefined}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover"
+                      >
+                        {rx.shareToken ? "Mở sổ thuốc" : "Kiểm tra đơn"}
+                        <ArrowRight className="h-3 w-3" aria-hidden />
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Tóm tắt hoạt động trong ngày */}
+          <section className="card overflow-hidden">
+            <div className="border-b border-border bg-bg-subtle px-4 py-3">
+              <h2 className="text-sm font-bold text-ink">
+                Tóm tắt hoạt động trong ngày
+              </h2>
+              <p className="text-xs text-ink-muted">
+                Cập nhật ngày {formatDateVi(todayStr)}
+              </p>
+            </div>
+            <dl className="divide-y divide-border text-sm">
+              <div className="flex items-center justify-between px-4 py-3">
+                <dt className="text-ink-muted">Đơn đã xuất hôm nay</dt>
+                <dd className="stat-num font-bold text-ink">
+                  {dispensedTodayCount} đơn
+                </dd>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <dt className="text-ink-muted">Tổng tiền thuốc hôm nay</dt>
+                <dd className="stat-num font-mono text-sm font-bold text-primary">
+                  {formatVnd(todayRevenueVnd)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <dt className="text-ink-muted">Giá trị thuốc còn hạn</dt>
+                <dd className="stat-num font-mono text-sm font-semibold text-ink">
+                  {formatVnd(validInventoryValue)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <dt className="text-ink-muted">Tổng hồ sơ bệnh nhân</dt>
+                <dd className="stat-num font-semibold text-ink">
+                  {formatNumberVi(totalPatientsCount)} người
+                </dd>
+              </div>
+            </dl>
+            <div className="border-t border-border bg-bg-subtle px-4 py-2.5">
+              <Link
+                href="/dashboard/settings"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:text-primary-hover"
+              >
+                <ClipboardList className="h-3.5 w-3.5" aria-hidden />
+                Xem lịch sử đối soát
+                <ArrowRight className="h-3 w-3" aria-hidden />
+              </Link>
+            </div>
+          </section>
+        </div>
+
+        {/* CỘT PHẢI: Lưới các ô số liệu vuông vắn liền mạch kẻ mảnh 1px */}
+        <div className="lg:col-span-8">
+          <div className="overflow-hidden rounded-lg border border-border bg-border grid gap-px">
+            {/* Hàng trên: Ô nổi bật + Biểu đồ đường + Cột Việc cần làm nhanh */}
+            <div className="grid gap-px bg-border lg:grid-cols-12">
+              {/* Ô nổi bật nền xanh dương rất nhạt #F0F9FF */}
+              <div className="flex flex-col justify-between bg-surface-highlight p-6 lg:col-span-4">
+                <div>
+                  <span className="badge badge-safe">An toàn</span>
+                  <p className="mt-3 text-sm font-medium text-ink-muted">
+                    Tổng số đơn thuốc an toàn đã xuất
+                  </p>
+                  <div className="mt-3 flex items-baseline gap-2">
+                    <span className="stat-num text-5xl font-bold text-primary">
+                      {formatNumberVi(safeDispensedCount)}
+                    </span>
+                    <span className="text-sm font-medium text-ink-muted">
+                      đơn
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-6 border-t border-border-accent pt-3.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-ink-muted">
+                      Tỷ lệ so với tổng đơn
+                    </span>
+                    <span className="stat-num font-bold text-primary">
+                      {safeRatePercent}%
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-accent">
+                    <div
+                      className="h-full rounded-full bg-primary"
+                      style={{ width: `${safeRatePercent}%` }}
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-ink-muted">
+                    {formatNumberVi(safeDispensedCount)}/
+                    {formatNumberVi(Math.max(totalDispensedCount, totalPrescriptions))}{" "}
+                    đơn không có cảnh báo
+                  </p>
+                </div>
+              </div>
+
+              {/* Ô biểu đồ đường nét mảnh mượt */}
+              <div className="bg-bg p-5 lg:col-span-5">
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-ink">
+                      Số đơn kê &amp; lượt cảnh báo
+                    </h2>
+                    <p className="text-xs text-ink-muted">
+                      Biểu đồ 7 ngày gần nhất
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 text-[11px] text-ink-muted">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-3 bg-primary" />
+                      Đơn đã kê
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-0.5 w-3 border-t-2 border-dashed border-[#D97706]" />
+                      Cảnh báo
+                    </span>
+                  </div>
+                </div>
+
+                <OverviewTrendChart data={trendData} />
+              </div>
+
+              {/* Cột phụ gọn: Việc cần làm nhanh */}
+              <div className="flex flex-col bg-bg p-5 lg:col-span-3">
+                <h2 className="text-sm font-bold text-ink">
+                  Việc cần làm nhanh
+                </h2>
+                <div className="mt-3 flex flex-1 flex-col divide-y divide-border text-sm">
+                  <Link
+                    href="/dashboard/prescribe"
+                    className="group flex items-center justify-between py-2.5 text-ink hover:text-primary"
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <FilePlus2
+                        className="h-4 w-4 text-primary"
+                        aria-hidden
+                      />
+                      Kê đơn mới
+                    </span>
+                    <ArrowRight
+                      className="h-3.5 w-3.5 text-ink-muted group-hover:text-primary"
+                      aria-hidden
+                    />
+                  </Link>
+                  <Link
+                    href="/dashboard/inventory"
+                    className="group flex items-center justify-between py-2.5 text-ink hover:text-primary"
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <CalendarClock
+                        className="h-4 w-4 text-warning-fg"
+                        aria-hidden
+                      />
+                      Kiểm tra lô cận hạn
+                    </span>
+                    <ArrowRight
+                      className="h-3.5 w-3.5 text-ink-muted group-hover:text-primary"
+                      aria-hidden
+                    />
+                  </Link>
+                  <Link
+                    href="/dashboard/inventory"
+                    className="group flex items-center justify-between py-2.5 text-ink hover:text-primary"
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <PackagePlus
+                        className="h-4 w-4 text-primary"
+                        aria-hidden
+                      />
+                      Nhập thuốc sắp hết
+                    </span>
+                    <ArrowRight
+                      className="h-3.5 w-3.5 text-ink-muted group-hover:text-primary"
+                      aria-hidden
+                    />
+                  </Link>
+                  <Link
+                    href="/dashboard/patients"
+                    className="group flex items-center justify-between py-2.5 text-ink hover:text-primary"
+                  >
+                    <span className="flex items-center gap-2 font-medium">
+                      <Users className="h-4 w-4 text-ink-muted" aria-hidden />
+                      Hồ sơ bệnh nhân
+                    </span>
+                    <ArrowRight
+                      className="h-3.5 w-3.5 text-ink-muted group-hover:text-primary"
+                      aria-hidden
+                    />
+                  </Link>
+                </div>
               </div>
             </div>
-            <p className="mt-3 font-mono text-2xl font-bold text-ink sm:text-[26px]">
-              {formatVnd(validInventoryValue)}
-            </p>
-            <p className="mt-1.5 text-xs text-ink-muted">
-              Tính theo giá vốn của các lô còn hạn dùng
-            </p>
+
+            {/* Hàng 4 ô chia cột thẳng hàng (số to + đơn vị nhỏ kế bên) */}
+            <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
+              <div className="flex flex-col justify-between bg-bg p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <CalendarClock
+                    className="h-4 w-4 text-warning-fg"
+                    aria-hidden
+                  />
+                  <span className="badge badge-warning">Cần lưu ý</span>
+                </div>
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="stat-num text-3xl font-bold text-ink">
+                    {formatNumberVi(nearExpiryCount)}
+                  </span>
+                  <span className="text-xs font-medium text-ink-muted">lô</span>
+                </div>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  Lô sắp hết hạn (30 ngày)
+                </p>
+              </div>
+
+              <div className="flex flex-col justify-between bg-bg p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <Lock className="h-4 w-4 text-critical-fg" aria-hidden />
+                  <span className="badge badge-critical">Đã chặn</span>
+                </div>
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="stat-num text-3xl font-bold text-critical-fg">
+                    {formatNumberVi(expiredCount)}
+                  </span>
+                  <span className="text-xs font-medium text-ink-muted">lô</span>
+                </div>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  Lô hết hạn đã khóa
+                </p>
+              </div>
+
+              <div className="flex flex-col justify-between bg-bg p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <ShieldAlert
+                    className="h-4 w-4 text-warning-fg"
+                    aria-hidden
+                  />
+                  <span className="badge badge-warning">Cần lưu ý</span>
+                </div>
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="stat-num text-3xl font-bold text-ink">
+                    {formatNumberVi(warnedPrescriptionCount)}
+                  </span>
+                  <span className="text-xs font-medium text-ink-muted">
+                    đơn
+                  </span>
+                </div>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  Đơn bị cảnh báo / chặn
+                </p>
+              </div>
+
+              <div className="flex flex-col justify-between bg-bg p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <Boxes className="h-4 w-4 text-primary" aria-hidden />
+                  <span
+                    className={`badge ${
+                      lowStockDrugsCount > 0 ? "badge-warning" : "badge-safe"
+                    }`}
+                  >
+                    {lowStockDrugsCount > 0 ? "Cần lưu ý" : "An toàn"}
+                  </span>
+                </div>
+                <div className="mt-4 flex items-baseline gap-1.5">
+                  <span className="stat-num text-3xl font-bold text-ink">
+                    {formatNumberVi(lowStockDrugsCount)}
+                  </span>
+                  <span className="text-xs font-medium text-ink-muted">
+                    thuốc
+                  </span>
+                </div>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  Thuốc sắp hết tồn kho
+                </p>
+              </div>
+            </div>
+
+            {/* Thanh ghi chú nguyên tắc dưới cùng của lưới */}
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-bg-subtle px-5 py-3 text-xs text-ink-muted">
+              <span>
+                Nguyên tắc xuất kho: Tự động{" "}
+                <strong className="text-ink">ưu tiên lô sắp hết hạn</strong> và
+                khóa cứng mọi lô đã quá ngày dùng.
+              </span>
+              <Link
+                href="/dashboard/inventory"
+                className="inline-flex items-center gap-1 font-semibold text-primary hover:text-primary-hover"
+              >
+                Mở Kho thuốc
+                <ArrowRight className="h-3 w-3" aria-hidden />
+              </Link>
+            </div>
           </div>
         </div>
-      </section>
-
-      {/* Bảng cảnh báo Lô–Date & Nhật ký SHA-256 */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Bảng cảnh báo lô cận date & hết hạn */}
-        <section className="card overflow-hidden bg-bg lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-subtle px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle className="h-4 w-4 text-warning-fg" aria-hidden />
-              <div>
-                <h2 className="text-sm font-bold text-ink">
-                  Cảnh báo Lô cận date (&lt;30 ngày) &amp; Đã hết hạn
-                </h2>
-                <p className="text-xs text-ink-muted">
-                  Lô đã hết hạn bị khóa tự động khi xuất đơn FEFO
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/dashboard/inventory"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover"
-            >
-              Mở kho FEFO
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-            </Link>
-          </div>
-
-          {alertBatches.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-              <PackageX className="h-8 w-8 text-safe-fg" aria-hidden />
-              <p className="mt-2.5 text-sm font-semibold text-ink">
-                Không có lô thuốc cận date hoặc quá hạn
-              </p>
-              <p className="mt-1 text-xs text-ink-muted">
-                Tất cả các lô còn tồn kho hiện đều có hạn sử dụng từ 30 ngày trở
-                lên.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border bg-bg-subtle/60 text-xs font-semibold text-ink-muted">
-                    <th className="px-4 py-3">Thuốc</th>
-                    <th className="px-4 py-3">Số lô</th>
-                    <th className="px-4 py-3">Hạn dùng</th>
-                    <th className="px-4 py-3 text-right">Tồn kho</th>
-                    <th className="px-4 py-3">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {alertBatches.map((batch) => {
-                    const isExpired = batch.daysLeft < 0;
-                    const isUrgent = batch.daysLeft >= 0 && batch.daysLeft <= 15;
-
-                    return (
-                      <tr key={batch.id} className="hover:bg-bg-subtle/60">
-                        <td className="px-4 py-3">
-                          <p className="font-semibold text-ink">
-                            {batch.drugName}
-                          </p>
-                          <p className="font-mono text-xs text-ink-muted">
-                            {batch.drugCode}
-                          </p>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs font-semibold text-ink">
-                          {batch.batch_number}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-ink">
-                          {formatDateVi(batch.expiry_date)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-xs font-semibold text-ink">
-                          {batch.quantity_remaining} {batch.unit}
-                        </td>
-                        <td className="px-4 py-3">
-                          {isExpired ? (
-                            <span className="badge badge-critical">
-                              Hết hạn ({Math.abs(batch.daysLeft)} ngày)
-                            </span>
-                          ) : isUrgent ? (
-                            <span className="badge badge-warning">
-                              Cận date ({batch.daysLeft} ngày)
-                            </span>
-                          ) : (
-                            <span className="badge badge-mild">
-                              Còn {batch.daysLeft} ngày
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        {/* 5 dòng Nhật ký kiểm toán SHA-256 gần nhất */}
-        <section className="card overflow-hidden bg-bg lg:col-span-5">
-          <div className="flex items-center justify-between gap-3 border-b border-border bg-bg-subtle px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <Fingerprint className="h-4 w-4 text-primary" aria-hidden />
-              <div>
-                <h2 className="text-sm font-bold text-ink">
-                  Nhật ký kiểm toán SHA-256
-                </h2>
-                <p className="text-xs text-ink-muted">
-                  5 bản ghi nối chuỗi băm mới nhất
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/dashboard/settings"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary-hover"
-            >
-              Kiểm chứng
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-            </Link>
-          </div>
-
-          {recentAudits.length === 0 ? (
-            <div className="px-6 py-12 text-center text-xs text-ink-muted">
-              Chưa có bản ghi nhật ký kiểm toán nào cho cơ sở này.
-            </div>
-          ) : (
-            <ul className="divide-y divide-border">
-              {recentAudits.map((log) => (
-                <li key={log.id} className="px-5 py-3.5 hover:bg-bg-subtle/60">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-ink">
-                        {translateAuditAction(log.action)}
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-ink-muted">
-                        Tác nhân: {log.actor_label}
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-mono text-[11px] text-ink-muted">
-                      {formatDateTimeVi(log.created_at)}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-bg-subtle px-2.5 py-1.5 font-mono text-[11px]">
-                    <span className="text-ink-muted">HASH:</span>
-                    <span className="font-semibold text-primary">
-                      {shortenHash(log.record_hash)}
-                    </span>
-                    <span className="text-ink-muted">· PREV:</span>
-                    <span className="text-ink">
-                      {shortenHash(log.prev_hash)}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
       </div>
     </div>
   );
@@ -540,21 +778,21 @@ async function DashboardOverviewData() {
 
 export default function DashboardOverviewPage() {
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div className="space-y-5">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">
-            Tổng quan Điều hành Lâm sàng &amp; Kho Dược
+            Tổng quan
           </h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Theo dõi đơn thuốc, cảnh báo hoạt chất, lô thuốc cận date FEFO và
-            chuỗi băm kiểm toán SHA-256 theo thời gian thực.
+          <p className="mt-0.5 text-sm text-ink-muted">
+            Theo dõi nhanh đơn thuốc an toàn, cảnh báo hạn dùng và tồn kho của
+            phòng khám.
           </p>
         </div>
 
         <Link
           href="/dashboard/prescribe"
-          className="btn-primary shrink-0 px-4 py-2.5 text-sm"
+          className="btn-primary shrink-0 px-4 py-2 text-sm"
         >
           <FilePlus2 className="h-4 w-4" aria-hidden />
           Kê đơn mới

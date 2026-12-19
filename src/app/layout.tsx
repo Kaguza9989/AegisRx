@@ -16,28 +16,47 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "AegisRx — Nền tảng Kê đơn An toàn & Quản trị Kho Dược FEFO",
+    default: "AegisRx - Quản lý đơn thuốc an toàn",
     template: "%s | AegisRx",
   },
   description:
-    "AegisRx: kê đơn an toàn xác định 100%, quản trị kho dược theo lô-date FEFO nguyên tử, Sổ Thuốc Số có VietQR, Doctor Pass, chuẩn HL7 FHIR R4 và nhật ký băm SHA-256.",
-  applicationName: "AegisRx",
+    "Phần mềm hỗ trợ kê đơn an toàn & quản lý kho cho phòng khám/nhà thuốc nhỏ, kèm sổ thuốc cho người bệnh.",
+  applicationName: "AegisRx - Quản lý đơn thuốc an toàn",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "AegisRx",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512x512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      {
+        url: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
   keywords: [
     "kê đơn an toàn",
-    "quản lý kho dược",
-    "FEFO",
-    "tương tác thuốc",
-    "sổ thuốc số",
-    "VietQR",
-    "HL7 FHIR R4",
+    "quản lý kho thuốc",
+    "ưu tiên lô sắp hết hạn",
+    "kiểm tra dị ứng thuốc",
+    "sổ thuốc điện tử",
   ],
   metadataBase: new URL(
     process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
   ),
   openGraph: {
-    title: "AegisRx — Nền tảng Kê đơn An toàn & Quản trị Kho Dược FEFO",
+    title: "AegisRx - Quản lý đơn thuốc an toàn",
     description:
-      "Kê đơn an toàn, kho dược FEFO, Sổ Thuốc Số và chuẩn HL7 FHIR R4 cho phòng khám Việt Nam.",
+      "Phần mềm hỗ trợ kê đơn an toàn & quản lý kho cho phòng khám/nhà thuốc nhỏ, kèm sổ thuốc cho người bệnh.",
     locale: "vi_VN",
     type: "website",
     siteName: "AegisRx",
@@ -45,8 +64,11 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#FFFFFF",
+  themeColor: "#0284C7",
   colorScheme: "light",
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

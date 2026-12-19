@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { getClinicSessionContext } from "@/lib/db-server";
+import { serializePatientNotes } from "@/lib/patient-profile";
+import { isMissingSchemaError } from "@/lib/schema-compat";
 import { appendAuditLog } from "@/lib/security/crypto";
 import type { Patient } from "@/lib/types";
 import { zodIssuesToFieldErrors } from "@/lib/validations/auth";
@@ -86,9 +88,27 @@ export async function PATCH(
     );
   }
 
+  const { special_profile, notes, birth_year, weight_kg, phone, ...rest } =
+    parsed.data;
+  const updatePayload: Record<string, unknown> = { ...rest };
+  if (birth_year !== undefined && birth_year !== null) {
+    updatePayload.birth_year = birth_year;
+  }
+  if (weight_kg !== undefined && weight_kg !== null) {
+    updatePayload.weight_kg = weight_kg;
+  }
+  if (phone !== undefined) {
+    updatePayload.phone = phone ?? "";
+  }
+  if (special_profile !== undefined) {
+    updatePayload.notes = serializePatientNotes(notes ?? "", special_profile);
+  } else if (notes !== undefined) {
+    updatePayload.notes = notes ?? "";
+  }
+
   const { data: updated, error: updateError } = await ctx.db
     .from("patients")
-    .update(parsed.data)
+    .update(updatePayload)
     .eq("id", idParsed.data)
     .eq("clinic_id", ctx.clinic.id)
     .select(PATIENT_COLUMNS)
@@ -101,6 +121,29 @@ export async function PATCH(
       },
       { status: 500 },
     );
+  }
+
+  // Đồng bộ cơ hội sang các cột bệnh nhân đặc biệt mới (bỏ qua nếu chưa chạy update_schema.sql)
+  if (special_profile !== undefined) {
+    try {
+      const { error: syncErr } = await ctx.db
+        .from("patients")
+        .update({
+          guardian_phone: special_profile.guardianPhone ?? "",
+          is_pregnant: Boolean(special_profile.isPregnant),
+          is_breastfeeding: Boolean(special_profile.isBreastfeeding),
+          has_liver_disease: Boolean(special_profile.hasLiverDisease),
+          has_kidney_disease: Boolean(special_profile.hasKidneyDisease),
+          chronic_conditions: special_profile.chronicConditions ?? [],
+        })
+        .eq("id", updated.id)
+        .eq("clinic_id", ctx.clinic.id);
+      if (syncErr && !isMissingSchemaError(syncErr)) {
+        void syncErr;
+      }
+    } catch {
+      // Bỏ qua lỗi đồng bộ phụ
+    }
   }
 
   try {

@@ -8,7 +8,7 @@ import { LoginForm } from "./login-form";
 export const metadata: Metadata = {
   title: "Đăng nhập",
   description:
-    "Đăng nhập vào nền tảng kê đơn an toàn và quản trị kho dược FEFO AegisRx.",
+    "Đăng nhập vào phần mềm kê đơn an toàn và quản lý kho thuốc AegisRx.",
 };
 
 function LoginFormSkeleton() {
@@ -51,8 +51,9 @@ export default function LoginPage() {
           <LoginForm />
         </Suspense>
         <p className="mt-6 max-w-md text-center text-xs text-ink-muted">
-          Khi đăng nhập lần đầu, hệ thống tự động khởi tạo cơ sở mẫu, 3 hồ sơ
-          bệnh nhân và các lô thuốc FEFO để kiểm thử ngay.
+          Khi đăng nhập lần đầu, hệ thống tự động tạo sẵn phòng khám mẫu, 3 hồ
+          sơ bệnh nhân và các lô thuốc ưu tiên lô sắp hết hạn để bạn dùng thử
+          ngay.
         </p>
       </main>
     </div>

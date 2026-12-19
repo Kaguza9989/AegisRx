@@ -1,0 +1,187 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
+import { matchMedicineTextToCatalog } from "@/lib/clinical/medicine-matcher";
+import {
+  evaluatePrescriptionSafety,
+  type SafetyEngineItem,
+} from "@/lib/clinical/safety-engine";
+import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import type { Patient, Prescription, PrescriptionItem } from "@/lib/types";
+
+const outsideItemSchema = z.object({
+  drug_id: z.string().nullable().optional(),
+  detected_name: z.string().trim().min(1).max(160),
+  dose_units_per_take: z.coerce.number().gt(0).max(10).default(1),
+  doses_per_day: z.coerce.number().int().min(1).max(4).default(2),
+});
+
+const outsideCheckSchema = z.object({
+  patient_id: z.uuid().optional(),
+  prescription_id: z.uuid().optional(),
+  share_token: z.string().trim().min(8).optional(),
+  outside_items: z.array(outsideItemSchema).min(1).max(12),
+});
+
+export async function POST(request: Request) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Dữ liệu gửi lên không hợp lệ." },
+      { status: 400 },
+    );
+  }
+
+  const parsed = outsideCheckSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Vui lòng chọn ít nhất 1 thuốc mua ngoài để đối chiếu." },
+      { status: 400 },
+    );
+  }
+
+  const { patient_id, prescription_id, share_token, outside_items } =
+    parsed.data;
+  const { currentYear } = getVietnamTodayInfo();
+
+  let db;
+  let clinicId: string | null = null;
+  let targetPatient: Patient | null = null;
+  let targetPrescriptionId: string | null = prescription_id ?? null;
+
+  if (share_token) {
+    const admin = createAdminClient();
+    const { data: rx } = await admin
+      .from("prescriptions")
+      .select("id, clinic_id, patient_id")
+      .eq("share_token", share_token)
+      .maybeSingle<Pick<Prescription, "id" | "clinic_id" | "patient_id">>();
+
+    if (!rx) {
+      return NextResponse.json(
+        { error: "Không tìm thấy sổ thuốc tương ứng." },
+        { status: 404 },
+      );
+    }
+
+    const { data: pat } = await admin
+      .from("patients")
+      .select(
+        "id, clinic_id, full_name, birth_year, weight_kg, phone, allergies, notes, created_at",
+      )
+      .eq("id", rx.patient_id)
+      .maybeSingle<Patient>();
+
+    db = admin;
+    clinicId = rx.clinic_id;
+    targetPatient = pat;
+    targetPrescriptionId = rx.id;
+  } else {
+    const ctx = await getClinicSessionContext();
+    if (!ctx) {
+      return NextResponse.json(
+        { error: "Vui lòng đăng nhập lại." },
+        { status: 401 },
+      );
+    }
+    if (!patient_id) {
+      return NextResponse.json(
+        { error: "Vui lòng chọn bệnh nhân để đối chiếu." },
+        { status: 400 },
+      );
+    }
+
+    const { data: pat } = await ctx.db
+      .from("patients")
+      .select(
+        "id, clinic_id, full_name, birth_year, weight_kg, phone, allergies, notes, created_at",
+      )
+      .eq("id", patient_id)
+      .eq("clinic_id", ctx.clinic.id)
+      .maybeSingle<Patient>();
+
+    db = ctx.db;
+    clinicId = ctx.clinic.id;
+    targetPatient = pat;
+  }
+
+  if (!targetPatient || !clinicId) {
+    return NextResponse.json(
+      { error: "Không tìm thấy hồ sơ bệnh nhân." },
+      { status: 404 },
+    );
+  }
+
+  const bundle = await loadClinicalReferenceBundle(db, clinicId);
+
+  // Lấy các thuốc trong đơn đang uống (nếu có)
+  const existingItems: SafetyEngineItem[] = [];
+  if (targetPrescriptionId) {
+    const { data: rxItems } = await db
+      .from("prescription_items")
+      .select("drug_id, dose_units_per_take, doses_per_day, days_supply")
+      .eq("prescription_id", targetPrescriptionId);
+
+    for (const ri of (rxItems ?? []) as Pick<
+      PrescriptionItem,
+      "drug_id" | "dose_units_per_take" | "doses_per_day" | "days_supply"
+    >[]) {
+      existingItems.push({
+        drug_id: ri.drug_id,
+        dose_units_per_take: Number(ri.dose_units_per_take),
+        doses_per_day: Number(ri.doses_per_day),
+        days_supply: Number(ri.days_supply),
+      });
+    }
+  }
+
+  // Đối chiếu tên thuốc mua ngoài về danh mục hệ thống bằng quy tắc cố định
+  const matchedOutsideItems: SafetyEngineItem[] = [];
+  const unmatchedNames: string[] = [];
+
+  for (const outItem of outside_items) {
+    let resolvedDrugId = outItem.drug_id ?? null;
+    if (!resolvedDrugId) {
+      const m = matchMedicineTextToCatalog(
+        outItem.detected_name,
+        "",
+        bundle.drugs,
+        bundle.ingredients,
+      );
+      resolvedDrugId = m.matched_drug_id;
+    }
+
+    if (resolvedDrugId) {
+      matchedOutsideItems.push({
+        drug_id: resolvedDrugId,
+        dose_units_per_take: outItem.dose_units_per_take,
+        doses_per_day: outItem.doses_per_day,
+        days_supply: 3,
+      });
+    } else {
+      unmatchedNames.push(outItem.detected_name);
+    }
+  }
+
+  const evaluation = evaluatePrescriptionSafety({
+    patient: targetPatient,
+    items: [...existingItems, ...matchedOutsideItems],
+    drugs: bundle.drugs,
+    ingredients: bundle.ingredients,
+    drugIngredients: bundle.drugIngredients,
+    interactions: bundle.interactions,
+    currentYear,
+  });
+
+  return NextResponse.json({
+    safety_report: evaluation.safety_report,
+    schedule_plan: evaluation.schedule_plan,
+    checked_existing_count: existingItems.length,
+    checked_outside_count: matchedOutsideItems.length,
+    unmatched_names: unmatchedNames,
+  });
+}

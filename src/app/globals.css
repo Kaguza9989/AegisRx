@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 /* =========================================================
-   AegisRx — Enterprise Medical Light Theme
-   Chỉ có giao diện sáng. KHÔNG thêm dark theme.
+   AegisRx — Giao diện y tế phẳng, chia ô kẻ mảnh 1px
+   Bảng màu sáng: Trắng tinh + Xanh dương y tế nhẹ
    ========================================================= */
 
 :root {
@@ -11,29 +11,31 @@
   /* Nền */
   --bg: #ffffff;
   --bg-subtle: #f8fafc;
+  --surface-highlight: #f0f9ff;
   --accent: #e0f2fe;
 
-  /* Màu chính */
+  /* Màu nhấn xanh dương y tế */
   --primary: #0284c7;
+  --primary-bright: #0ea5e9;
   --primary-hover: #0369a1;
   --primary-foreground: #ffffff;
 
-  /* Viền */
+  /* Đường kẻ chia ô mảnh 1px */
   --border: #e2e8f0;
   --border-accent: #bae6fd;
 
   /* Chữ */
   --ink: #0f172a;
-  --ink-muted: #475569;
+  --ink-muted: #64748b;
 
-  /* Trạng thái y khoa */
-  --critical-bg: #fee2e2;
+  /* Nhãn trạng thái đồng nhất toàn hệ thống */
+  --critical-bg: #fef2f2;
   --critical-fg: #b91c1c;
-  --warning-bg: #ffedd5;
-  --warning-fg: #c2410c;
-  --mild-bg: #fef9c3;
+  --warning-bg: #fffbeb;
+  --warning-fg: #b45309;
+  --mild-bg: #fefce8;
   --mild-fg: #a16207;
-  --safe-bg: #dcfce7;
+  --safe-bg: #f0fdf4;
   --safe-fg: #15803d;
 }
 
@@ -43,9 +45,11 @@
 
   --color-bg: var(--bg);
   --color-bg-subtle: var(--bg-subtle);
+  --color-surface-highlight: var(--surface-highlight);
   --color-accent: var(--accent);
 
   --color-primary: var(--primary);
+  --color-primary-bright: var(--primary-bright);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
 
@@ -101,8 +105,13 @@
   .card {
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 0.75rem;
-    box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+    border-radius: 0.5rem;
+    box-shadow: none;
+  }
+
+  .stat-num {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.025em;
   }
 
   .btn-primary {
@@ -110,7 +119,7 @@
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    border-radius: 0.5rem;
+    border-radius: 0.375rem;
     background: var(--primary);
     color: var(--primary-foreground);
     padding: 0.5rem 1rem;
@@ -126,25 +135,31 @@
     align-items: center;
     gap: 0.25rem;
     border-radius: 9999px;
+    border: 1px solid transparent;
     padding: 0.125rem 0.625rem;
     font-size: 0.75rem;
     font-weight: 600;
+    white-space: nowrap;
   }
   .badge-critical {
     background: var(--critical-bg);
     color: var(--critical-fg);
+    border-color: #fecaca;
   }
   .badge-warning {
     background: var(--warning-bg);
     color: var(--warning-fg);
+    border-color: #fde68a;
   }
   .badge-mild {
     background: var(--mild-bg);
     color: var(--mild-fg);
+    border-color: #fef08a;
   }
   .badge-safe {
     background: var(--safe-bg);
     color: var(--safe-fg);
+    border-color: #bbf7d0;
   }
 }
 

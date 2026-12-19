@@ -7,8 +7,10 @@ import {
   type CatalogDrugView,
   type RecentPrescriptionView,
 } from "@/components/prescribe/prescribe-station";
+import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
 import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
+import { addDaysIso } from "@/lib/prescription-meta";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
   type Patient,
@@ -16,7 +18,7 @@ import {
 } from "@/lib/types";
 
 export const metadata: Metadata = {
-  title: "Trạm Kê đơn An toàn",
+  title: "Kê đơn",
 };
 
 function PrescribeSkeleton() {
@@ -47,18 +49,19 @@ async function PrescribeDataLoader({
     redirect("/login");
   }
 
-  const { currentYear } = getVietnamTodayInfo();
+  const { todayStr, currentYear } = getVietnamTodayInfo();
+  const defaultValidUntilStr = addDaysIso(todayStr, 5);
 
   if (ctx.dbError) {
     return (
-      <div className="card border-critical-fg/30 bg-critical-bg/40 p-6 text-critical-fg">
-        <h1 className="text-lg font-bold">Không thể tải Trạm Kê đơn</h1>
+      <div className="card border-[#fecaca] bg-critical-bg/40 p-6 text-critical-fg">
+        <h1 className="text-lg font-bold">Không thể mở trang Kê đơn</h1>
         <p className="mt-1 text-sm">{ctx.dbError}</p>
       </div>
     );
   }
 
-  const [bundle, patientsRes, prescRes] = await Promise.all([
+  const [bundle, patientsRes, prescRes, legalProfile] = await Promise.all([
     loadClinicalReferenceBundle(ctx.db, ctx.clinic.id),
     ctx.db
       .from("patients")
@@ -72,7 +75,8 @@ async function PrescribeDataLoader({
       .select(PRESCRIPTION_PUBLIC_COLUMNS)
       .eq("clinic_id", ctx.clinic.id)
       .order("created_at", { ascending: false })
-      .limit(15),
+      .limit(20),
+    getClinicLegalProfile(ctx.db, ctx.clinic.id),
   ]);
 
   const patients = (patientsRes.data ?? []) as Patient[];
@@ -114,6 +118,10 @@ async function PrescribeDataLoader({
       patients={patients}
       catalogDrugs={catalogDrugs}
       initialRecentPrescriptions={recentPrescriptions}
+      doctors={legalProfile.doctors}
+      isClinicVerified={legalProfile.verification_status === "VERIFIED"}
+      todayStr={todayStr}
+      defaultValidUntilStr={defaultValidUntilStr}
       initialPatientId={sp.patientId}
       currentYear={currentYear}
     />

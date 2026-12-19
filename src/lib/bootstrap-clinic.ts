@@ -3,6 +3,12 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cache } from "react";
 
+import {
+  CLINIC_LEGAL_ENTITY_TYPE,
+  getDefaultClinicLegalProfile,
+  saveClinicLegalProfile,
+} from "@/lib/clinic-legal";
+import { serializePatientNotes } from "@/lib/patient-profile";
 import { appendAuditLog } from "@/lib/security/crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -17,7 +23,8 @@ export interface BootstrapClinicResult {
 }
 
 const DEFAULT_CLINIC_NAME = "Phòng khám & Nhà thuốc AegisRx — Cơ sở 1";
-const DEFAULT_CLINIC_ADDRESS = "128 Nguyễn Thị Minh Khai, Quận 3, TP. Hồ Chí Minh";
+const DEFAULT_CLINIC_ADDRESS =
+  "128 Nguyễn Thị Minh Khai, Phường Võ Thị Sáu, Quận 3, TP. Hồ Chí Minh";
 const DEFAULT_CLINIC_PHONE = "028 3930 1122";
 const DEFAULT_BANK_BIN = "970422";
 const DEFAULT_BANK_ACCOUNT = "0123456789";
@@ -86,61 +93,138 @@ async function resolveWorkingDbClient(
   };
 }
 
+async function ensureRichDemoPatientsAndLegal(
+  db: SupabaseClient,
+  clinic: Clinic,
+  userEmail: string,
+): Promise<number> {
+  let patientsSeeded = 0;
+
+  // 1. Đảm bảo hồ sơ pháp lý & 2 bác sĩ có giấy phép hành nghề đã tồn tại
+  try {
+    const { data: legalRow } = await db
+      .from("audit_logs")
+      .select("id")
+      .eq("clinic_id", clinic.id)
+      .eq("entity_type", CLINIC_LEGAL_ENTITY_TYPE)
+      .limit(1)
+      .maybeSingle<{ id: string }>();
+
+    if (!legalRow) {
+      await saveClinicLegalProfile(
+        clinic.id,
+        userEmail,
+        getDefaultClinicLegalProfile(),
+        "CLINIC_LEGAL_UPDATED",
+      );
+    }
+  } catch {
+    // Bỏ qua nếu chưa có quyền ghi nhật ký
+  }
+
+  // 2. Đảm bảo 4 bệnh nhân mẫu đa dạng (không tạo trùng theo họ tên)
+  const { data: existingPatients } = await db
+    .from("patients")
+    .select("full_name")
+    .eq("clinic_id", clinic.id);
+
+  const existingNames = new Set(
+    (existingPatients ?? []).map((p) => String(p.full_name).trim().toLowerCase()),
+  );
+
+  const richPatients = [
+    {
+      clinic_id: clinic.id,
+      full_name: "Nguyễn Văn Hòa",
+      birth_year: 1948,
+      weight_kg: 54,
+      phone: "0903124568",
+      allergies: ["AMOXICILLIN"],
+      notes: serializePatientNotes(
+        "Tiền sử dị ứng nặng kháng sinh Amoxicillin, chức năng gan suy giảm nhẹ.",
+        {
+          guardianPhone: "0903889900",
+          hasLiverDisease: true,
+        },
+      ),
+    },
+    {
+      clinic_id: clinic.id,
+      full_name: "Trần Văn Minh",
+      birth_year: 1952,
+      weight_kg: 62,
+      phone: "0918456239",
+      allergies: [],
+      notes: serializePatientNotes(
+        "Người lớn tuổi điều trị cao huyết áp và tiểu đường lâu năm, theo dõi thận định kỳ.",
+        {
+          guardianPhone: "0909334455",
+          hasKidneyDisease: true,
+          chronicConditions: ["Cao huyết áp", "Tiểu đường"],
+        },
+      ),
+    },
+    {
+      clinic_id: clinic.id,
+      full_name: "Phạm Thu Hà",
+      birth_year: 1996,
+      weight_kg: 56,
+      phone: "0938221144",
+      allergies: [],
+      notes: serializePatientNotes(
+        "Đang mang thai tuần thứ 24, cần kiểm tra kỹ thuốc chống chỉ định thai kỳ.",
+        {
+          guardianPhone: "0938221199",
+          isPregnant: true,
+        },
+      ),
+    },
+    {
+      clinic_id: clinic.id,
+      full_name: "Bé Lê Gia Bảo",
+      birth_year: 2020,
+      weight_kg: 18,
+      phone: "0977556688",
+      allergies: [],
+      notes: serializePatientNotes(
+        "Trẻ em 18 kg, bắt buộc tính liều cẩn thận theo cân nặng.",
+        {
+          guardianPhone: "0977556688",
+        },
+      ),
+    },
+  ];
+
+  const missingPatients = richPatients.filter(
+    (p) => !existingNames.has(p.full_name.trim().toLowerCase()),
+  );
+
+  if (missingPatients.length > 0) {
+    const { error: patientInsertError } = await db
+      .from("patients")
+      .insert(missingPatients);
+
+    if (!patientInsertError) {
+      patientsSeeded = missingPatients.length;
+    }
+  }
+
+  return patientsSeeded;
+}
+
 async function seedClinicResources(
   db: SupabaseClient,
   clinic: Clinic,
   userEmail: string,
 ): Promise<{ patientsSeeded: number; batchesSeeded: number }> {
-  let patientsSeeded = 0;
   let batchesSeeded = 0;
 
-  // 1. Seed 3 bệnh nhân mẫu nếu cơ sở chưa có bệnh nhân nào
-  const { count: existingPatientCount } = await db
-    .from("patients")
-    .select("id", { count: "exact", head: true })
-    .eq("clinic_id", clinic.id);
-
-  if ((existingPatientCount ?? 0) === 0) {
-    const samplePatients = [
-      {
-        clinic_id: clinic.id,
-        full_name: "Nguyễn Văn Hòa",
-        birth_year: 1948,
-        weight_kg: 54,
-        phone: "0903124568",
-        allergies: ["AMOXICILLIN"],
-        notes:
-          "Bệnh nhân cao tuổi, tiền sử dị ứng nặng với Amoxicillin, cần kiểm tra liều theo cân nặng.",
-      },
-      {
-        clinic_id: clinic.id,
-        full_name: "Trần Thị Minh Tâm",
-        birth_year: 1964,
-        weight_kg: 62,
-        phone: "0918456239",
-        allergies: [],
-        notes:
-          "Bệnh nhân tim mạch đang điều trị tăng huyết áp và chống đông mạn tính, cần kiểm soát tương tác thuốc.",
-      },
-      {
-        clinic_id: clinic.id,
-        full_name: "Lê Hoàng Nam",
-        birth_year: 1995,
-        weight_kg: 68,
-        phone: "0987654312",
-        allergies: [],
-        notes: "Bệnh nhân khám ngoại trú phổ thông, chưa ghi nhận dị ứng thuốc.",
-      },
-    ];
-
-    const { error: patientInsertError } = await db
-      .from("patients")
-      .insert(samplePatients);
-
-    if (!patientInsertError) {
-      patientsSeeded = samplePatients.length;
-    }
-  }
+  // 1. Seed hồ sơ pháp lý + 4 bệnh nhân mẫu đa dạng
+  const patientsSeeded = await ensureRichDemoPatientsAndLegal(
+    db,
+    clinic,
+    userEmail,
+  );
 
   // 2. Nạp lô thuốc mẫu FEFO cho danh mục thuốc is_global = true
   const { count: existingBatchCount } = await db
@@ -314,8 +398,10 @@ async function runBootstrapClinic(
   }
 
   if (existingList && existingList.length > 0) {
+    const existingClinic = existingList[0] as Clinic;
+    await ensureRichDemoPatientsAndLegal(db, existingClinic, userEmail);
     return {
-      clinic: existingList[0] as Clinic,
+      clinic: existingClinic,
       userId,
       userEmail,
       seededNow: false,

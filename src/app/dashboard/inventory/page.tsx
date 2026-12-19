@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { InventoryManager } from "@/components/inventory/inventory-manager";
+import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import {
   fetchClinicCatalogDrugs,
   getClinicSessionContext,
@@ -11,7 +12,7 @@ import {
 import type { Drug, InventoryBatch } from "@/lib/types";
 
 export const metadata: Metadata = {
-  title: "Kho Lô–Date FEFO",
+  title: "Kho thuốc",
 };
 
 function InventorySkeleton() {
@@ -41,10 +42,11 @@ async function InventoryDataLoader() {
 
   let drugs: Drug[] = [];
   let batches: InventoryBatch[] = [];
+  let isClinicVerified = true;
   let errorMessage = ctx.dbError;
 
   if (!errorMessage) {
-    const [drugsList, batchesRes] = await Promise.all([
+    const [drugsList, batchesRes, legalProfile] = await Promise.all([
       fetchClinicCatalogDrugs(ctx.db, ctx.clinic.id),
       ctx.db
         .from("inventory_batches")
@@ -54,9 +56,11 @@ async function InventoryDataLoader() {
         .eq("clinic_id", ctx.clinic.id)
         .order("expiry_date", { ascending: true })
         .order("created_at", { ascending: true }),
+      getClinicLegalProfile(ctx.db, ctx.clinic.id),
     ]);
 
     drugs = drugsList;
+    isClinicVerified = legalProfile.verification_status === "VERIFIED";
     if (batchesRes.error) {
       errorMessage = `Không thể tải danh sách lô kho: ${batchesRes.error.message}`;
     } else {
@@ -69,6 +73,7 @@ async function InventoryDataLoader() {
       initialDrugs={drugs}
       initialBatches={batches}
       todayStr={todayStr}
+      isClinicVerified={isClinicVerified}
       dbError={errorMessage}
     />
   );

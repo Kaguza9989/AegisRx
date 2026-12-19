@@ -69,7 +69,7 @@ export function LoginForm() {
         <div>
           <h1 className="text-xl font-bold text-ink">Đăng nhập AegisRx</h1>
           <p className="text-sm text-ink-muted">
-            Truy cập hệ thống kê đơn an toàn &amp; kho dược FEFO
+            Quản lý đơn thuốc an toàn &amp; kho thuốc phòng khám
           </p>
         </div>
       </div>
