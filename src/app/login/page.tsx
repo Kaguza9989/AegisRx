@@ -26,7 +26,7 @@ function LoginFormSkeleton() {
 
 export default function LoginPage() {
   return (
-    <div className="flex min-h-screen flex-col bg-bg-subtle">
+    <div className="flex min-h-screen flex-col">
       <header className="border-b border-border bg-bg">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link
@@ -51,7 +51,7 @@ export default function LoginPage() {
           <LoginForm />
         </Suspense>
         <p className="mt-6 max-w-md text-center text-xs text-ink-muted">
-          Khi đăng nhập lần đầu, hệ thống tự động tạo sẵn phòng khám mẫu, 3 hồ
+          Khi đăng nhập lần đầu, hệ thống tự động tạo sẵn phòng khám mẫu, 4 hồ
           sơ bệnh nhân và các lô thuốc ưu tiên lô sắp hết hạn để bạn dùng thử
           ngay.
         </p>

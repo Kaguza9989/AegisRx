@@ -129,7 +129,7 @@ export function DoctorPassClient({
   };
 
   return (
-    <div className="min-h-screen bg-bg-subtle px-4 py-8">
+    <div className="min-h-screen px-4 py-8">
       <div className="mx-auto max-w-3xl space-y-5">
         <div className="flex items-center justify-between">
           <Link

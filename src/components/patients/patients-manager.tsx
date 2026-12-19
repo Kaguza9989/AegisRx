@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle2,
   FilePlus2,
+  HeartPulse,
   Pencil,
   Phone,
   Scale,
@@ -30,6 +31,7 @@ import { zodIssuesToFieldErrors } from "@/lib/validations/auth";
 import { createPatientSchema } from "@/lib/validations/patient";
 
 import { PatientSpecialBadges } from "./patient-special-badges";
+import { PatientVitalsDialog } from "./patient-vitals-dialog";
 
 type PatientFilter = "ALL" | "ALLERGY_ONLY";
 
@@ -77,6 +79,7 @@ export function PatientsManager({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [vitalsPatient, setVitalsPatient] = useState<Patient | null>(null);
 
   const ingredientByCode = useMemo(() => {
     const map = new Map<string, ActiveIngredient>();
@@ -560,6 +563,14 @@ export function PatientsManager({
                             <Pencil className="h-3.5 w-3.5" aria-hidden />
                             Sửa
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setVitalsPatient(patient)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-bg px-3 py-1.5 text-xs font-semibold text-ink hover:border-border-accent hover:bg-surface-highlight hover:text-primary"
+                          >
+                            <HeartPulse className="h-3.5 w-3.5" aria-hidden />
+                            Chỉ số tại nhà
+                          </button>
                           <Link
                             href={`/dashboard/prescribe?patientId=${patient.id}`}
                             className="inline-flex items-center gap-1 rounded-lg border border-border-accent bg-accent/55 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-accent"
@@ -577,6 +588,14 @@ export function PatientsManager({
           </div>
         </div>
       )}
+
+      {vitalsPatient ? (
+        <PatientVitalsDialog
+          patientId={vitalsPatient.id}
+          patientName={vitalsPatient.full_name}
+          onClose={() => setVitalsPatient(null)}
+        />
+      ) : null}
 
       {/* Modal Thêm / Sửa Bệnh nhân */}
       {modalOpen ? (

@@ -21,6 +21,7 @@ import {
 
 import { OutsideMedicineChecker } from "@/components/outside-check/outside-medicine-checker";
 import { formatDateTimeVi, formatDateVi, formatVnd } from "@/lib/format-vi";
+import type { HomeVital } from "@/lib/home-vitals-shared";
 import {
   getCheckinKey,
   type DoseCheckinRecord,
@@ -33,6 +34,8 @@ import {
   PrintablePrescriptionSheet,
   type PrintableDrugItem,
 } from "./printable-prescription-sheet";
+import { AdherenceMeter } from "./adherence-meter";
+import { HomeVitalsCard } from "./home-vitals-card";
 
 export interface SessionDrugLine {
   key: string;
@@ -67,6 +70,8 @@ interface ElderlyPillboxViewProps {
   bankAccount: string;
   bankAccountName: string;
   pillboxAbsoluteUrl: string;
+  initialVitals: HomeVital[];
+  currentHour: number;
   autoPrint?: boolean;
 }
 
@@ -88,6 +93,8 @@ export function ElderlyPillboxView({
   bankAccount,
   bankAccountName,
   pillboxAbsoluteUrl,
+  initialVitals,
+  currentHour,
   autoPrint = false,
 }: ElderlyPillboxViewProps) {
   const [largeText, setLargeText] = useState(false);
@@ -168,8 +175,22 @@ export function ElderlyPillboxView({
     return Moon;
   };
 
+  const activePeriods = sessions
+    .filter((s) => s.drugs.length > 0)
+    .map((s) => s.period);
+  const courseStartMs = Date.parse(
+    prescription.dispensed_at ?? prescription.created_at,
+  );
+  const courseStartDateStr = Number.isNaN(courseStartMs)
+    ? todayStr
+    : new Date(courseStartMs + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const courseDays = Math.max(
+    1,
+    ...printableItems.map((i) => Number(i.days_supply) || 1),
+  );
+
   return (
-    <div className="min-h-screen bg-bg-subtle print:bg-white">
+    <div className="min-h-screen print:bg-white">
       {/* Bản in giấy A4/A5 chuẩn */}
       <PrintablePrescriptionSheet
         clinic={clinic}
@@ -393,6 +414,17 @@ export function ElderlyPillboxView({
           </p>
         ) : null}
 
+        {/* Thanh mức độ uống thuốc đều đặn trong tuần */}
+        <AdherenceMeter
+          activePeriods={activePeriods}
+          checkins={checkins}
+          todayStr={todayStr}
+          startDateStr={courseStartDateStr}
+          daysSupply={courseDays}
+          currentHour={currentHour}
+          largeText={largeText}
+        />
+
         {/* 3 khung Sáng - Trưa - Tối */}
         <div className="grid gap-4 md:grid-cols-3">
           {sessions.map((session) => {
@@ -520,6 +552,13 @@ export function ElderlyPillboxView({
             );
           })}
         </div>
+
+        {/* Ghi nhanh chỉ số tại nhà */}
+        <HomeVitalsCard
+          shareToken={shareToken}
+          initialVitals={initialVitals}
+          largeText={largeText}
+        />
 
         {/* Khung kiểm tra thuốc mua ngoài ngay trong Sổ thuốc */}
         <section className="card overflow-hidden">

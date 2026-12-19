@@ -7,6 +7,7 @@ import {
   fetchClinicCatalogDrugs,
   getClinicSessionContext,
 } from "@/lib/db-server";
+import { deduplicatePatients } from "@/lib/patient-dedup";
 import type { Patient, Prescription } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -52,6 +53,10 @@ async function OutsideCheckLoader() {
       .limit(30),
   ]);
 
+  const dedupedPatients = deduplicatePatients(
+    (patientsRes.data ?? []) as Patient[],
+  );
+
   return (
     <div className="space-y-5">
       <div>
@@ -72,10 +77,12 @@ async function OutsideCheckLoader() {
           brand_name: d.brand_name,
           unit: d.unit,
         }))}
-        patients={(patientsRes.data ?? []) as Pick<
-          Patient,
-          "id" | "full_name" | "birth_year" | "weight_kg"
-        >[]}
+        patients={dedupedPatients.map((p) => ({
+          id: p.id,
+          full_name: p.full_name,
+          birth_year: p.birth_year,
+          weight_kg: p.weight_kg,
+        }))}
         prescriptions={(prescRes.data ?? []) as Pick<
           Prescription,
           "id" | "code" | "patient_id" | "diagnosis_note"

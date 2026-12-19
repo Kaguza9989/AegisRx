@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { connection } from "next/server";
 import { cache } from "react";
 
 import {
@@ -9,7 +10,12 @@ import {
   saveClinicLegalProfile,
 } from "@/lib/clinic-legal";
 import { serializePatientNotes } from "@/lib/patient-profile";
+import {
+  normalizeDigits,
+  normalizeVietnameseSearch,
+} from "@/lib/patient-dedup";
 import { appendAuditLog } from "@/lib/security/crypto";
+import { ensureDemoActivity } from "@/lib/demo-activity";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { Clinic, DateString, Drug } from "@/lib/types";
@@ -35,6 +41,9 @@ const CLINIC_COLUMNS =
 
 /** Khóa bất đồng bộ theo userId để chống tạo trùng khi nhiều request đồng thời. */
 const inFlightByUser = new Map<string, Promise<BootstrapClinicResult>>();
+/** Khóa theo clinicId để không bao giờ seed lặp bệnh nhân/pháp lý song song hoặc nhiều lần. */
+const inFlightRichSeedByClinic = new Map<string, Promise<number>>();
+const richSeededClinics = new Set<string>();
 
 function addDaysToVietnamDate(daysDelta: number): DateString {
   const now = new Date();
@@ -98,6 +107,35 @@ async function ensureRichDemoPatientsAndLegal(
   clinic: Clinic,
   userEmail: string,
 ): Promise<number> {
+  if (richSeededClinics.has(clinic.id)) {
+    // Bệnh nhân & pháp lý đã kiểm tra; chỉ bảo đảm hoạt động 7 ngày nếu cần
+    try {
+      await ensureDemoActivity(db, clinic, userEmail);
+    } catch {
+      // Bỏ qua lỗi nạp hoạt động mẫu
+    }
+    return 0;
+  }
+
+  const existingSeedPromise = inFlightRichSeedByClinic.get(clinic.id);
+  if (existingSeedPromise) {
+    return existingSeedPromise;
+  }
+
+  const seedPromise = runEnsureRichDemoPatientsAndLegal(db, clinic, userEmail);
+  inFlightRichSeedByClinic.set(clinic.id, seedPromise);
+  try {
+    return await seedPromise;
+  } finally {
+    inFlightRichSeedByClinic.delete(clinic.id);
+  }
+}
+
+async function runEnsureRichDemoPatientsAndLegal(
+  db: SupabaseClient,
+  clinic: Clinic,
+  userEmail: string,
+): Promise<number> {
   let patientsSeeded = 0;
 
   // 1. Đảm bảo hồ sơ pháp lý & 2 bác sĩ có giấy phép hành nghề đã tồn tại
@@ -122,14 +160,26 @@ async function ensureRichDemoPatientsAndLegal(
     // Bỏ qua nếu chưa có quyền ghi nhật ký
   }
 
-  // 2. Đảm bảo 4 bệnh nhân mẫu đa dạng (không tạo trùng theo họ tên)
-  const { data: existingPatients } = await db
+  // 2. Đọc danh sách bệnh nhân hiện có theo clinic_id (kiểm tra lỗi để tuyệt đối không seed mù)
+  const { data: existingPatients, error: existingPatientsError } = await db
     .from("patients")
-    .select("full_name")
+    .select("full_name, birth_year, phone")
     .eq("clinic_id", clinic.id);
 
+  if (existingPatientsError || !existingPatients) {
+    return 0;
+  }
+
   const existingNames = new Set(
-    (existingPatients ?? []).map((p) => String(p.full_name).trim().toLowerCase()),
+    existingPatients.map((p) => normalizeVietnameseSearch(String(p.full_name))),
+  );
+  const existingPhoneYear = new Set(
+    existingPatients
+      .filter((p) => normalizeDigits(String(p.phone ?? "")).length >= 8)
+      .map(
+        (p) =>
+          `${normalizeDigits(String(p.phone ?? ""))}|${p.birth_year ?? ""}`,
+      ),
   );
 
   const richPatients = [
@@ -195,18 +245,44 @@ async function ensureRichDemoPatientsAndLegal(
     },
   ];
 
-  const missingPatients = richPatients.filter(
-    (p) => !existingNames.has(p.full_name.trim().toLowerCase()),
-  );
-
-  if (missingPatients.length > 0) {
-    const { error: patientInsertError } = await db
-      .from("patients")
-      .insert(missingPatients);
-
-    if (!patientInsertError) {
-      patientsSeeded = missingPatients.length;
+  // Kiểm tra kỹ cả họ tên chuẩn hóa lẫn SĐT+năm sinh trước khi insert từng người một
+  for (const candidate of richPatients) {
+    const normName = normalizeVietnameseSearch(candidate.full_name);
+    const phoneYearKey = `${normalizeDigits(candidate.phone)}|${candidate.birth_year}`;
+    if (existingNames.has(normName) || existingPhoneYear.has(phoneYearKey)) {
+      continue;
     }
+
+    // Hậu kiểm lại lần cuối trên DB ngay trước khi thêm để tránh race giữa nhiều worker
+    const { data: dupCheck, error: dupErr } = await db
+      .from("patients")
+      .select("id")
+      .eq("clinic_id", clinic.id)
+      .ilike("full_name", candidate.full_name)
+      .limit(1);
+
+    if (dupErr || (dupCheck && dupCheck.length > 0)) {
+      continue;
+    }
+
+    const { error: singleInsertErr } = await db
+      .from("patients")
+      .insert(candidate);
+
+    if (!singleInsertErr) {
+      patientsSeeded += 1;
+      existingNames.add(normName);
+      existingPhoneYear.add(phoneYearKey);
+    }
+  }
+
+  richSeededClinics.add(clinic.id);
+
+  // 3. Nạp hoạt động vận hành mẫu 7 ngày gần nhất (chỉ thêm mới, không đè dữ liệu thật)
+  try {
+    await ensureDemoActivity(db, clinic, userEmail);
+  } catch {
+    // Không làm hỏng luồng đăng nhập nếu bước nạp dữ liệu mẫu gặp sự cố
   }
 
   return patientsSeeded;
@@ -518,6 +594,7 @@ export async function bootstrapClinic(
  */
 export const getOrBootstrapClinic = cache(
   async (): Promise<BootstrapClinicResult | null> => {
+    await connection();
     const supabase = await createClient();
     const {
       data: { user },

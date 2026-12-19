@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getClinicSessionContext } from "@/lib/db-server";
+import { deduplicatePatients } from "@/lib/patient-dedup";
 import { serializePatientNotes } from "@/lib/patient-profile";
 import { isMissingSchemaError } from "@/lib/schema-compat";
 import { appendAuditLog } from "@/lib/security/crypto";
@@ -52,7 +53,7 @@ export async function GET() {
   }
 
   return NextResponse.json({
-    patients: (patientsRes.data ?? []) as Patient[],
+    patients: deduplicatePatients((patientsRes.data ?? []) as Patient[]),
     activeIngredients: (ingredientsRes.data ?? []) as ActiveIngredient[],
   });
 }
@@ -120,6 +121,15 @@ export async function POST(request: Request) {
     .single<Patient>();
 
   if (insertError || !created) {
+    if (insertError?.code === "23505") {
+      return NextResponse.json(
+        {
+          error:
+            "Bệnh nhân có cùng họ tên, năm sinh và số điện thoại đã tồn tại trong hồ sơ phòng khám.",
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json(
       {
         error: `Không thể tạo hồ sơ bệnh nhân: ${insertError?.message ?? "lỗi không xác định"}`,

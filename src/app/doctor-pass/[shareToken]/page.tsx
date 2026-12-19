@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { DoctorPassClient } from "@/components/public/doctor-pass-client";
@@ -70,6 +71,7 @@ async function DoctorPassLoader({
   paramsPromise: Promise<{ shareToken: string }>;
 }) {
   const { shareToken } = await paramsPromise;
+  await connection();
   if (!shareToken || shareToken.length < 8) {
     notFound();
   }

@@ -4,6 +4,7 @@ import { Suspense } from "react";
 
 import { PatientsManager } from "@/components/patients/patients-manager";
 import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
+import { deduplicatePatients } from "@/lib/patient-dedup";
 import type { ActiveIngredient, Patient } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -59,7 +60,7 @@ async function PatientsDataLoader() {
     if (patientsRes.error) {
       errorMessage = `Không thể tải danh sách bệnh nhân: ${patientsRes.error.message}`;
     } else {
-      patients = (patientsRes.data ?? []) as Patient[];
+      patients = deduplicatePatients((patientsRes.data ?? []) as Patient[]);
     }
 
     if (!ingredientsRes.error) {

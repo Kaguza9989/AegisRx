@@ -43,9 +43,9 @@ const WORKFLOW_STEPS = [
 
 export default function HomePage() {
   return (
-    <div className="flex min-h-screen flex-col bg-bg text-ink">
-      {/* Thanh đầu trang phẳng kẻ mảnh */}
-      <header className="sticky top-0 z-30 border-b border-border bg-bg">
+    <div className="flex min-h-screen flex-col text-ink">
+      {/* Thanh đầu trang kính mờ */}
+      <header className="sticky top-0 z-30 border-b border-border/80 bg-white/75 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-md border border-border-accent bg-surface-highlight text-primary">
@@ -85,10 +85,10 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Khối mở đầu chia ô lưới phẳng */}
-      <section className="border-b border-border bg-bg">
+      {/* Khối mở đầu chia ô lưới */}
+      <section className="border-b border-border/80">
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:py-16">
-          <div className="overflow-hidden rounded-lg border border-border bg-border grid gap-px lg:grid-cols-12">
+          <div className="glass-panel grid gap-px overflow-hidden bg-border lg:grid-cols-12">
             {/* Ô nội dung chính */}
             <div className="bg-bg p-8 sm:p-10 lg:col-span-7">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-border-accent bg-surface-highlight px-3 py-1 text-xs font-semibold text-primary">
@@ -178,7 +178,7 @@ export default function HomePage() {
       </section>
 
       {/* 4 bước quy trình nối tiếp */}
-      <section id="quy-trinh" className="border-b border-border bg-bg-subtle py-14 sm:py-16">
+      <section id="quy-trinh" className="border-b border-border/80 bg-white/45 py-14 sm:py-16">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="max-w-2xl">
             <p className="text-xs font-semibold uppercase tracking-wider text-primary">
@@ -189,7 +189,7 @@ export default function HomePage() {
             </h2>
           </div>
 
-          <div className="mt-8 overflow-hidden rounded-lg border border-border bg-border grid gap-px sm:grid-cols-2 lg:grid-cols-4">
+          <div className="glass-panel mt-8 grid gap-px overflow-hidden bg-border sm:grid-cols-2 lg:grid-cols-4">
             {WORKFLOW_STEPS.map((item) => {
               const Icon = item.icon;
               return (
@@ -229,10 +229,10 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Lợi ích thực tế chia 3 ô phẳng */}
-      <section id="loi-ich" className="bg-bg py-14 sm:py-16">
+      {/* Lợi ích thực tế chia 3 ô */}
+      <section id="loi-ich" className="py-14 sm:py-16">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="overflow-hidden rounded-lg border border-border bg-border grid gap-px md:grid-cols-3">
+          <div className="glass-panel grid gap-px overflow-hidden bg-border md:grid-cols-3">
             <div className="bg-bg p-6">
               <p className="text-xs font-semibold text-primary">
                 Rõ ràng &amp; dễ đọc
@@ -302,7 +302,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      <footer className="mt-auto border-t border-border bg-bg-subtle py-6">
+      <footer className="mt-auto border-t border-border/80 bg-white/70 py-6 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 px-4 text-xs text-ink-muted sm:flex-row sm:items-center sm:px-6">
           <div className="flex items-center gap-2 font-semibold text-ink">
             <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />

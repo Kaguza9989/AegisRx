@@ -16,22 +16,35 @@ import {
 } from "lucide-react";
 
 import {
+  OverviewBanner,
+  OverviewBannerSkeleton,
+} from "@/components/dashboard/overview-banner";
+import {
   OverviewTrendChart,
   type TrendPoint,
 } from "@/components/dashboard/overview-trend-chart";
+import {
+  RecentPrescriptionsCard,
+  toRecentRow,
+  type RecentPrescriptionRow,
+} from "@/components/dashboard/recent-prescriptions-card";
 import { getOrBootstrapClinic } from "@/lib/bootstrap-clinic";
+import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import { fetchClinicCatalogDrugs } from "@/lib/db-server";
+import { deduplicatePatients } from "@/lib/patient-dedup";
 import {
   formatDateVi,
   formatNumberVi,
   formatVnd,
 } from "@/lib/format-vi";
+import { extractPrescriptionMeta } from "@/lib/prescription-meta";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
   type Drug,
   type InventoryBatch,
+  type Patient,
   type Prescription,
 } from "@/lib/types";
 
@@ -55,11 +68,30 @@ function formatDayMonthShort(dateStr: string): string {
   return `${parts[2]}/${parts[1]}`;
 }
 
+const WEEKDAY_LABELS_VI = [
+  "Chủ nhật",
+  "Thứ hai",
+  "Thứ ba",
+  "Thứ tư",
+  "Thứ năm",
+  "Thứ sáu",
+  "Thứ bảy",
+] as const;
+
+function getWeekdayLabelVi(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
+  return WEEKDAY_LABELS_VI[d.getUTCDay()];
+}
+
 function OverviewSkeleton() {
   return (
-    <div className="grid gap-5 lg:grid-cols-12">
-      <div className="card h-[440px] bg-bg p-5 lg:col-span-4" />
-      <div className="card h-[440px] bg-bg p-5 lg:col-span-8" />
+    <div className="space-y-5">
+      <OverviewBannerSkeleton />
+      <div className="grid gap-5 lg:grid-cols-12">
+        <div className="card h-[440px] p-5 lg:col-span-4" />
+        <div className="card h-[440px] p-5 lg:col-span-8" />
+      </div>
     </div>
   );
 }
@@ -136,38 +168,48 @@ async function DashboardOverviewData() {
   let expiredBatches: PriorityBatchAlert[] = [];
   let nearExpiryBatches: PriorityBatchAlert[] = [];
   let flaggedPrescriptions: PriorityPrescriptionAlert[] = [];
+  let recentRows: RecentPrescriptionRow[] = [];
+  let isClinicVerified = true;
 
   if (!dbError) {
     const db = await getWorkingDb();
 
-    const [prescriptionsRes, patientsRes, batchesRes, catalogDrugs] =
-      await Promise.all([
-        db
-          .from("prescriptions")
-          .select(PRESCRIPTION_PUBLIC_COLUMNS)
-          .eq("clinic_id", clinic.id)
-          .order("created_at", { ascending: false })
-          .limit(200),
-        db
-          .from("patients")
-          .select("id, full_name")
-          .eq("clinic_id", clinic.id),
-        db
-          .from("inventory_batches")
-          .select(
-            "id, drug_id, batch_number, expiry_date, quantity_remaining, cost_price",
-          )
-          .eq("clinic_id", clinic.id)
-          .gt("quantity_remaining", 0)
-          .order("expiry_date", { ascending: true }),
-        fetchClinicCatalogDrugs(db, clinic.id),
-      ]);
+    const [
+      prescriptionsRes,
+      patientsRes,
+      batchesRes,
+      catalogDrugs,
+      legalProfile,
+    ] = await Promise.all([
+      db
+        .from("prescriptions")
+        .select(PRESCRIPTION_PUBLIC_COLUMNS)
+        .eq("clinic_id", clinic.id)
+        .order("created_at", { ascending: false })
+        .limit(200),
+      db
+        .from("patients")
+        .select(
+          "id, clinic_id, full_name, birth_year, weight_kg, phone, allergies, notes, created_at",
+        )
+        .eq("clinic_id", clinic.id),
+      db
+        .from("inventory_batches")
+        .select(
+          "id, drug_id, batch_number, expiry_date, quantity_remaining, cost_price",
+        )
+        .eq("clinic_id", clinic.id)
+        .gt("quantity_remaining", 0)
+        .order("expiry_date", { ascending: true }),
+      fetchClinicCatalogDrugs(db, clinic.id),
+      getClinicLegalProfile(db, clinic.id),
+    ]);
+
+    isClinicVerified = legalProfile.verification_status === "VERIFIED";
 
     const prescriptions = (prescriptionsRes.data ?? []) as Prescription[];
-    const patients = (patientsRes.data ?? []) as Array<{
-      id: string;
-      full_name: string;
-    }>;
+    const rawPatients = (patientsRes.data ?? []) as Patient[];
+    const patients = deduplicatePatients(rawPatients);
     const batches = (batchesRes.data ?? []) as Pick<
       InventoryBatch,
       | "id"
@@ -181,7 +223,7 @@ async function DashboardOverviewData() {
     totalPatientsCount = patients.length;
     totalPrescriptions = prescriptions.length;
 
-    const patientNameMap = new Map(patients.map((p) => [p.id, p.full_name]));
+    const patientNameMap = new Map(rawPatients.map((p) => [p.id, p.full_name]));
     const drugMap = new Map<string, Drug>(catalogDrugs.map((d) => [d.id, d]));
 
     // Tổng hợp số liệu đơn thuốc & dữ liệu biểu đồ 7 ngày
@@ -229,6 +271,14 @@ async function DashboardOverviewData() {
         safetyStatus: rx.safety_status,
         shareToken: rx.share_token,
       }));
+
+    recentRows = prescriptions.slice(0, 6).map((rx) =>
+      toRecentRow(
+        rx,
+        patientNameMap.get(rx.patient_id) ?? "Bệnh nhân",
+        extractPrescriptionMeta(rx.safety_report),
+      ),
+    );
 
     // Tổng hợp số liệu lô thuốc & thuốc sắp hết tồn
     const validStockByDrug = new Map<string, number>();
@@ -295,8 +345,26 @@ async function DashboardOverviewData() {
   const totalActionNeeded =
     expiredCount + nearExpiryCount + warnedPrescriptionCount;
 
+  const bannerSummary: string[] = [
+    `Hôm nay đã xuất ${formatNumberVi(dispensedTodayCount)} đơn`,
+    `${formatNumberVi(nearExpiryCount)} lô sắp hết hạn`,
+    `${formatNumberVi(expiredCount)} lô đã khóa`,
+    warnedPrescriptionCount > 0
+      ? `${formatNumberVi(warnedPrescriptionCount)} đơn đã được hệ thống cảnh báo`
+      : "Kiểm tra an toàn thuốc đang hoạt động bình thường",
+  ];
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      <OverviewBanner
+        clinicName={clinic.name}
+        isVerified={isClinicVerified}
+        dateLabel={formatDateVi(todayStr)}
+        weekdayLabel={getWeekdayLabelVi(todayStr)}
+        summaryParts={bannerSummary}
+        hasUrgentIssue={expiredCount > 0 || nearExpiryCount > 0}
+      />
+
       {seededNow ? (
         <div className="flex items-start gap-3 rounded-lg border border-[#bbf7d0] bg-safe-bg px-4 py-3 text-sm text-safe-fg">
           <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
@@ -305,9 +373,10 @@ async function DashboardOverviewData() {
               Đã tạo sẵn dữ liệu mẫu cho lần đầu đăng nhập
             </p>
             <p className="mt-0.5 text-xs">
-              Hệ thống đã chuẩn bị sẵn <strong>{clinic.name}</strong>, 3 hồ sơ
-              bệnh nhân (có ca dị ứng thuốc) và các lô thuốc sắp hết hạn, quá
-              hạn để bạn dùng thử ngay.
+              Hệ thống đã chuẩn bị sẵn <strong>{clinic.name}</strong>, 4 hồ sơ
+              bệnh nhân (có trường hợp dị ứng thuốc, mang thai, trẻ nhỏ và bệnh
+              mạn tính), các lô thuốc sắp hết hạn/quá hạn và hoạt động mẫu 7
+              ngày gần nhất để bạn trải nghiệm ngay.
             </p>
           </div>
         </div>
@@ -531,7 +600,7 @@ async function DashboardOverviewData() {
 
         {/* CỘT PHẢI: Lưới các ô số liệu vuông vắn liền mạch kẻ mảnh 1px */}
         <div className="lg:col-span-8">
-          <div className="overflow-hidden rounded-lg border border-border bg-border grid gap-px">
+          <div className="glass-panel grid gap-px overflow-hidden bg-border">
             {/* Hàng trên: Ô nổi bật + Biểu đồ đường + Cột Việc cần làm nhanh */}
             <div className="grid gap-px bg-border lg:grid-cols-12">
               {/* Ô nổi bật nền xanh dương rất nhạt #F0F9FF */}
@@ -591,8 +660,8 @@ async function DashboardOverviewData() {
                       Đơn đã kê
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="h-0.5 w-3 border-t-2 border-dashed border-[#D97706]" />
-                      Cảnh báo
+                      <span className="h-0.5 w-3 bg-[#F97316]" />
+                      Cảnh báo đã chặn
                     </span>
                   </div>
                 </div>
@@ -673,7 +742,7 @@ async function DashboardOverviewData() {
 
             {/* Hàng 4 ô chia cột thẳng hàng (số to + đơn vị nhỏ kế bên) */}
             <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
-              <div className="flex flex-col justify-between bg-bg p-5">
+              <div className="flex flex-col justify-between bg-bg p-5 transition-colors hover:bg-surface-highlight">
                 <div className="flex items-center justify-between gap-2">
                   <CalendarClock
                     className="h-4 w-4 text-warning-fg"
@@ -692,7 +761,7 @@ async function DashboardOverviewData() {
                 </p>
               </div>
 
-              <div className="flex flex-col justify-between bg-bg p-5">
+              <div className="flex flex-col justify-between bg-bg p-5 transition-colors hover:bg-surface-highlight">
                 <div className="flex items-center justify-between gap-2">
                   <Lock className="h-4 w-4 text-critical-fg" aria-hidden />
                   <span className="badge badge-critical">Đã chặn</span>
@@ -708,7 +777,7 @@ async function DashboardOverviewData() {
                 </p>
               </div>
 
-              <div className="flex flex-col justify-between bg-bg p-5">
+              <div className="flex flex-col justify-between bg-bg p-5 transition-colors hover:bg-surface-highlight">
                 <div className="flex items-center justify-between gap-2">
                   <ShieldAlert
                     className="h-4 w-4 text-warning-fg"
@@ -729,7 +798,7 @@ async function DashboardOverviewData() {
                 </p>
               </div>
 
-              <div className="flex flex-col justify-between bg-bg p-5">
+              <div className="flex flex-col justify-between bg-bg p-5 transition-colors hover:bg-surface-highlight">
                 <div className="flex items-center justify-between gap-2">
                   <Boxes className="h-4 w-4 text-primary" aria-hidden />
                   <span
@@ -772,36 +841,17 @@ async function DashboardOverviewData() {
           </div>
         </div>
       </div>
+
+      {/* Bảng đơn thuốc gần đây & trạng thái kiểm duyệt */}
+      <RecentPrescriptionsCard rows={recentRows} />
     </div>
   );
 }
 
 export default function DashboardOverviewPage() {
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-ink">
-            Tổng quan
-          </h1>
-          <p className="mt-0.5 text-sm text-ink-muted">
-            Theo dõi nhanh đơn thuốc an toàn, cảnh báo hạn dùng và tồn kho của
-            phòng khám.
-          </p>
-        </div>
-
-        <Link
-          href="/dashboard/prescribe"
-          className="btn-primary shrink-0 px-4 py-2 text-sm"
-        >
-          <FilePlus2 className="h-4 w-4" aria-hidden />
-          Kê đơn mới
-        </Link>
-      </div>
-
-      <Suspense fallback={<OverviewSkeleton />}>
-        <DashboardOverviewData />
-      </Suspense>
-    </div>
+    <Suspense fallback={<OverviewSkeleton />}>
+      <DashboardOverviewData />
+    </Suspense>
   );
 }

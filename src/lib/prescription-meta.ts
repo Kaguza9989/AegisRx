@@ -1,3 +1,5 @@
+import type { HomeVital } from "@/lib/home-vitals-shared";
+
 export type DosePeriod = "MORNING" | "NOON" | "EVENING";
 
 export interface RestoredBatchRecord {
@@ -25,6 +27,8 @@ export interface PrescriptionMeta {
   cancelled_by?: string | null;
   restored_batches?: RestoredBatchRecord[];
   dose_checkins?: Record<string, DoseCheckinRecord>;
+  /** Chỉ số đo tại nhà lưu dự phòng khi chưa có bảng riêng. */
+  home_vitals?: HomeVital[];
 }
 
 export function addDaysIso(dateStr: string, days: number): string {
@@ -99,6 +103,9 @@ export function extractPrescriptionMeta(
       m.dose_checkins && typeof m.dose_checkins === "object"
         ? (m.dose_checkins as Record<string, DoseCheckinRecord>)
         : {},
+    home_vitals: Array.isArray(m.home_vitals)
+      ? (m.home_vitals as HomeVital[])
+      : undefined,
   };
 }
 

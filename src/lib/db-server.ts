@@ -19,17 +19,19 @@ export function getVietnamTodayInfo(): {
   todayStr: DateString;
   in30DaysStr: DateString;
   currentYear: number;
+  currentHour: number;
 } {
   const now = new Date();
   const vnNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
   const todayStr = vnNow.toISOString().slice(0, 10);
   const currentYear = vnNow.getUTCFullYear();
+  const currentHour = vnNow.getUTCHours();
 
   const vnIn30 = new Date(vnNow.getTime());
   vnIn30.setUTCDate(vnIn30.getUTCDate() + 30);
   const in30DaysStr = vnIn30.toISOString().slice(0, 10);
 
-  return { todayStr, in30DaysStr, currentYear };
+  return { todayStr, in30DaysStr, currentYear, currentHour };
 }
 
 export async function getClinicSessionContext(): Promise<ClinicSessionContext | null> {

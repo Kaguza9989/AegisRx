@@ -49,7 +49,7 @@ export function PillboxPrivacyGate({
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-bg-subtle px-4 py-10">
+    <div className="flex min-h-screen flex-col items-center justify-center px-4 py-10">
       <div className="card w-full max-w-md bg-bg p-7 text-center">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-border-accent bg-surface-highlight text-primary">
           <Lock className="h-6 w-6" aria-hidden />

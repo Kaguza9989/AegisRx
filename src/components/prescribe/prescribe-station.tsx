@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FlaskConical,
   KeyRound,
+  Loader2,
   Lock,
   PackageCheck,
   Pill,
@@ -18,6 +19,7 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  UserPlus,
 } from "lucide-react";
 
 import { PatientSpecialBadges } from "@/components/patients/patient-special-badges";
@@ -27,13 +29,17 @@ import type {
   ScheduleSlot,
 } from "@/lib/clinical/safety-engine";
 import { formatDateTimeVi, formatDateVi, formatVnd } from "@/lib/format-vi";
+import { deduplicatePatients } from "@/lib/patient-dedup";
 import { parsePatientProfile } from "@/lib/patient-profile";
 import type { Drug, Patient, Prescription } from "@/lib/types";
 
+import { AiDraftBanner, type AiDraftBannerItem } from "./ai-draft-banner";
+import { PatientSearchCombobox } from "./patient-search-combobox";
 import {
   PrescriptionHistoryTable,
   type RecentPrescriptionView,
 } from "./prescription-history-table";
+import { QuickPatientModal } from "./quick-patient-modal";
 import { SafetyMonitorPanel } from "./safety-monitor-panel";
 
 export interface CatalogDrugView extends Drug {
@@ -50,6 +56,44 @@ interface DraftLine {
   dose_units_per_take: number;
   doses_per_day: number;
   days_supply: number;
+  morning_noon_evening?: { sang: number; trua: number; toi: number };
+  usage_note?: string;
+}
+
+interface SuggestDraftApiItem {
+  drugId: string;
+  brandName: string;
+  unit: string;
+  sang: number;
+  trua: number;
+  toi: number;
+  soNgay: number;
+  soLuong: number;
+  dose_units_per_take: number;
+  doses_per_day: number;
+  days_supply: number;
+  cachDung: string;
+  lyDo: string;
+}
+
+interface SuggestDraftApiResponse {
+  ok?: boolean;
+  fallback?: boolean;
+  message?: string;
+  error?: string;
+  tomTatChoBacSi?: string;
+  items?: SuggestDraftApiItem[];
+}
+
+function formatSchedulePills(
+  perTake: number,
+  perDay: number,
+  custom?: { sang: number; trua: number; toi: number },
+): string {
+  const s = custom?.sang ?? (perDay >= 1 ? perTake : 0);
+  const t = custom?.trua ?? (perDay >= 3 ? perTake : 0);
+  const e = custom?.toi ?? (perDay >= 2 ? perTake : 0);
+  return `Sáng ${s} · Trưa ${t} · Tối ${e}`;
 }
 
 interface StockCheckItem {
@@ -126,25 +170,43 @@ export function PrescribeStation({
     return active.length > 0 ? active : doctors;
   }, [doctors]);
 
+  const [patientList, setPatientList] = useState<Patient[]>(() =>
+    deduplicatePatients(patients),
+  );
+
   const defaultPatientId = useMemo(() => {
     if (
       initialPatientId &&
-      patients.some((p) => p.id === initialPatientId)
+      patientList.some((p) => p.id === initialPatientId)
     ) {
       return initialPatientId;
     }
-    return patients[0]?.id ?? "";
-  }, [initialPatientId, patients]);
+    return patientList[0]?.id ?? "";
+  }, [initialPatientId, patientList]);
 
   const [selectedPatientId, setSelectedPatientId] = useState(defaultPatientId);
+  const [quickPatientModal, setQuickPatientModal] = useState<{
+    open: boolean;
+    keyword: string;
+  }>({ open: false, keyword: "" });
+  const [quickPatientBanner, setQuickPatientBanner] = useState<string | null>(
+    null,
+  );
   const [selectedDoctorId, setSelectedDoctorId] = useState(
     activeDoctors[0]?.id ?? "",
   );
   const [diagnosisNote, setDiagnosisNote] = useState("");
+  const [symptomNote, setSymptomNote] = useState("");
   const [validUntilDate, setValidUntilDate] = useState(defaultValidUntilStr);
   const [followUpDate, setFollowUpDate] = useState("");
   const [drugPickerId, setDrugPickerId] = useState(catalogDrugs[0]?.id ?? "");
   const [lines, setLines] = useState<DraftLine[]>([]);
+  const [suggestingDraft, setSuggestingDraft] = useState(false);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [aiDraftInfo, setAiDraftInfo] = useState<{
+    tomTatChoBacSi: string;
+    items: AiDraftBannerItem[];
+  } | null>(null);
   const [overrideReason, setOverrideReason] = useState("");
   const [responsibilityConfirmed, setResponsibilityConfirmed] = useState(false);
   const [generateAiCounseling, setGenerateAiCounseling] = useState(true);
@@ -180,8 +242,8 @@ export function PrescribeStation({
     [catalogDrugs],
   );
   const selectedPatient = useMemo(
-    () => patients.find((p) => p.id === selectedPatientId) ?? null,
-    [patients, selectedPatientId],
+    () => patientList.find((p) => p.id === selectedPatientId) ?? null,
+    [patientList, selectedPatientId],
   );
   const selectedPatientNotes = useMemo(
     () => parsePatientProfile(selectedPatient?.notes),
@@ -269,7 +331,16 @@ export function PrescribeStation({
     const val = Number(rawValue);
     if (Number.isNaN(val)) return;
     setLines((prev) =>
-      prev.map((l) => (l.drug_id === drugId ? { ...l, [field]: val } : l)),
+      prev.map((l) =>
+        l.drug_id === drugId
+          ? {
+              ...l,
+              [field]: val,
+              morning_noon_evening:
+                field === "days_supply" ? l.morning_noon_evening : undefined,
+            }
+          : l,
+      ),
     );
   };
 
@@ -295,6 +366,8 @@ export function PrescribeStation({
   ) => {
     setDispenseResult(null);
     setDispenseError(null);
+    setAiDraftInfo(null);
+    setAiNotice(null);
     setOverrideReason("");
     setResponsibilityConfirmed(false);
 
@@ -353,7 +426,7 @@ export function PrescribeStation({
     }
 
     if (scenario === "PREGNANCY") {
-      const pregnantPatient = patients.find(
+      const pregnantPatient = patientList.find(
         (p) => parsePatientProfile(p.notes).profile.isPregnant,
       );
       if (pregnantPatient) {
@@ -375,7 +448,7 @@ export function PrescribeStation({
       return;
     }
 
-    const allergicPatient = patients.find((p) =>
+    const allergicPatient = patientList.find((p) =>
       (p.allergies ?? []).some((a) => a.toUpperCase() === "AMOXICILLIN"),
     );
     if (allergicPatient) {
@@ -403,6 +476,106 @@ export function PrescribeStation({
     (overrideReason.trim().length >= 10 && responsibilityConfirmed);
   const stockSufficient = evalResult?.all_stock_sufficient ?? true;
   const diagnosisValid = diagnosisNote.trim().length >= 3;
+  const canSuggestDraft =
+    Boolean(selectedPatientId) && diagnosisValid && !suggestingDraft;
+
+  const handleSuggestDraft = async () => {
+    if (!canSuggestDraft || !selectedPatient) return;
+
+    setSuggestingDraft(true);
+    setAiNotice(null);
+    setDispenseResult(null);
+    setDispenseError(null);
+
+    try {
+      const validDrugsPayload = catalogDrugs
+        .filter((d) => d.available_stock > 0)
+        .map((d) => ({
+          id: d.id,
+          available_stock: d.available_stock,
+        }));
+
+      const age =
+        selectedPatient.birth_year &&
+        selectedPatient.birth_year > 1900 &&
+        selectedPatient.birth_year <= currentYear
+          ? currentYear - selectedPatient.birth_year
+          : null;
+
+      const res = await fetch("/api/suggest-prescription", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          patient_id: selectedPatient.id,
+          diagnosis_note: diagnosisNote.trim(),
+          symptom_note: symptomNote.trim(),
+          patient_info: {
+            age,
+            birth_year: selectedPatient.birth_year,
+            weight_kg: selectedPatient.weight_kg,
+            allergies: selectedPatient.allergies ?? [],
+            is_pregnant: selectedPatientNotes.profile.isPregnant,
+            is_breastfeeding: selectedPatientNotes.profile.isBreastfeeding,
+            has_liver_disease: selectedPatientNotes.profile.hasLiverDisease,
+            has_kidney_disease: selectedPatientNotes.profile.hasKidneyDisease,
+            chronic_conditions: selectedPatientNotes.profile.chronicConditions,
+          },
+          available_drugs: validDrugsPayload,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as SuggestDraftApiResponse;
+      if (!res.ok || !data.ok || !data.items || data.items.length === 0) {
+        setAiNotice(
+          data.error ??
+            data.message ??
+            "Chưa kết nối được trợ lý gợi ý lúc này, bác sĩ vui lòng chọn thuốc thủ công bên dưới.",
+        );
+        return;
+      }
+
+      const validItems = data.items.filter((item) => drugById.has(item.drugId));
+      if (validItems.length === 0) {
+        setAiNotice(
+          "Trợ lý chưa tìm thấy thuốc phù hợp trong danh mục còn hạn hiện tại. Bác sĩ vui lòng chọn thuốc thủ công bên dưới.",
+        );
+        return;
+      }
+
+      setOverrideReason("");
+      setResponsibilityConfirmed(false);
+      setAiDraftInfo({
+        tomTatChoBacSi: data.tomTatChoBacSi ?? "",
+        items: validItems.map((item) => ({
+          drugId: item.drugId,
+          brandName: item.brandName,
+          cachDung: item.cachDung,
+          lyDo: item.lyDo,
+        })),
+      });
+      setLines(
+        validItems.map((item, idx) => ({
+          key: `ai-${item.drugId}-${idx}`,
+          drug_id: item.drugId,
+          dose_units_per_take: item.dose_units_per_take,
+          doses_per_day: item.doses_per_day,
+          days_supply: item.days_supply,
+          morning_noon_evening: {
+            sang: item.sang,
+            trua: item.trua,
+            toi: item.toi,
+          },
+          usage_note: item.cachDung,
+        })),
+      );
+    } catch {
+      setAiNotice(
+        "Chưa kết nối được trợ lý gợi ý lúc này, bác sĩ vui lòng chọn thuốc thủ công bên dưới.",
+      );
+    } finally {
+      setSuggestingDraft(false);
+    }
+  };
 
   const canDispense =
     isClinicVerified &&
@@ -463,7 +636,10 @@ export function PrescribeStation({
         setEvalError(null);
         setEvaluating(false);
         setDiagnosisNote("");
+        setSymptomNote("");
         setFollowUpDate("");
+        setAiDraftInfo(null);
+        setAiNotice(null);
         setOverrideReason("");
         setResponsibilityConfirmed(false);
       }
@@ -812,34 +988,53 @@ export function PrescribeStation({
                 </select>
               </div>
 
-              {/* Chọn bệnh nhân */}
+              {/* Chọn bệnh nhân (Ô tìm kiếm thông minh + Thêm nhanh) */}
               <div>
                 <label
-                  htmlFor="patient-select"
+                  htmlFor="patient-combobox-input"
                   className="block text-xs font-semibold text-ink-muted"
                 >
-                  Chọn bệnh nhân <span className="text-critical-fg">*</span>
+                  Tìm &amp; chọn bệnh nhân{" "}
+                  <span className="text-critical-fg">*</span>
                 </label>
-                <select
-                  id="patient-select"
-                  value={selectedPatientId}
-                  onChange={(e) => setSelectedPatientId(e.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-border bg-bg px-3 py-2 text-sm text-ink focus:border-primary"
-                >
-                  {patients.map((p) => {
-                    const age = p.birth_year ? currentYear - p.birth_year : null;
-                    return (
-                      <option key={p.id} value={p.id}>
-                        {p.full_name}
-                        {age !== null ? ` (${age} tuổi)` : ""}
-                        {p.weight_kg ? ` — ${p.weight_kg} kg` : ""}
-                        {p.allergies && p.allergies.length > 0
-                          ? ` [Dị ứng: ${p.allergies.join(", ")}]`
-                          : ""}
-                      </option>
-                    );
-                  })}
-                </select>
+                <div className="mt-1.5 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="min-w-0 flex-1">
+                    <PatientSearchCombobox
+                      patients={patientList}
+                      selectedPatientId={selectedPatientId}
+                      currentYear={currentYear}
+                      onSelect={(pid) => {
+                        setSelectedPatientId(pid);
+                        setAiDraftInfo(null);
+                        setAiNotice(null);
+                        setQuickPatientBanner(null);
+                      }}
+                      onOpenQuickCreate={(kw) =>
+                        setQuickPatientModal({
+                          open: true,
+                          keyword: kw ?? "",
+                        })
+                      }
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuickPatientModal({ open: true, keyword: "" })
+                    }
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-border-accent bg-surface-highlight px-3.5 py-2 text-sm font-semibold text-primary transition-colors hover:bg-accent"
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden />
+                    + Bệnh nhân mới
+                  </button>
+                </div>
+
+                {quickPatientBanner ? (
+                  <p className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-[#bbf7d0] bg-safe-bg px-3 py-1.5 text-xs font-semibold text-safe-fg">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+                    {quickPatientBanner}
+                  </p>
+                ) : null}
               </div>
 
               {/* Thẻ cảnh báo đặc biệt của bệnh nhân đang chọn */}
@@ -918,6 +1113,66 @@ export function PrescribeStation({
                 ) : null}
               </div>
 
+              {/* Triệu chứng / ghi chú lâm sàng (tùy chọn) & Nút gợi ý đơn nháp */}
+              <div className="rounded-lg border border-border-accent/80 bg-surface-highlight/60 p-3.5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <div className="min-w-0 flex-1">
+                    <label
+                      htmlFor="symptom-note"
+                      className="block text-xs font-semibold text-ink-muted"
+                    >
+                      Triệu chứng / ghi chú thêm (tùy chọn)
+                    </label>
+                    <input
+                      id="symptom-note"
+                      type="text"
+                      value={symptomNote}
+                      onChange={(e) => setSymptomNote(e.target.value)}
+                      placeholder="VD: sốt 38.5°C, đau rát họng 2 ngày, ăn uống kém..."
+                      className="mt-1.5 w-full rounded-md border border-border bg-bg px-3 py-2 text-sm text-ink placeholder:text-ink-muted/70"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!canSuggestDraft}
+                    onClick={handleSuggestDraft}
+                    className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
+                      canSuggestDraft
+                        ? "border-primary bg-surface-highlight text-primary shadow-xs hover:bg-accent"
+                        : "cursor-not-allowed border-border bg-bg-subtle text-ink-muted"
+                    }`}
+                  >
+                    {suggestingDraft ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                        Đang đối chiếu hồ sơ bệnh nhân và kho thuốc...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" aria-hidden />
+                        Gợi ý đơn nháp (AI)
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {!selectedPatientId || !diagnosisValid ? (
+                  <p className="mt-1.5 text-[11px] font-medium text-ink-muted">
+                    Nhập chẩn đoán bệnh trước để nhận gợi ý.
+                  </p>
+                ) : null}
+
+                {aiNotice ? (
+                  <p
+                    role="status"
+                    className="mt-2.5 rounded-md border border-[#fde68a] bg-warning-bg px-3 py-2 text-xs font-medium text-warning-fg"
+                  >
+                    {aiNotice}
+                  </p>
+                ) : null}
+              </div>
+
               {/* Hạn giá trị đơn & Ngày hẹn tái khám */}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -956,12 +1211,27 @@ export function PrescribeStation({
 
           {/* Danh mục thuốc */}
           <div className="card p-5">
-            <div className="flex items-center gap-2">
-              <Pill className="h-4 w-4 text-primary" aria-hidden />
-              <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
-                2. Danh sách thuốc trong đơn
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Pill className="h-4 w-4 text-primary" aria-hidden />
+                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
+                  2. Danh sách thuốc trong đơn
+                </h2>
+              </div>
+              {lines.length > 0 ? (
+                <span className="text-xs font-medium text-ink-muted">
+                  {lines.length} thuốc · tự do chỉnh sửa bên dưới
+                </span>
+              ) : null}
             </div>
+
+            {aiDraftInfo ? (
+              <AiDraftBanner
+                tomTatChoBacSi={aiDraftInfo.tomTatChoBacSi}
+                items={aiDraftInfo.items}
+                onDismiss={() => setAiDraftInfo(null)}
+              />
+            ) : null}
 
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <select
@@ -1036,6 +1306,20 @@ export function PrescribeStation({
                                   .join(" + ")
                               : "Chưa khai báo"}
                           </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="rounded border border-border-accent bg-surface-highlight px-2 py-0.5 font-semibold text-primary">
+                              {formatSchedulePills(
+                                line.dose_units_per_take,
+                                line.doses_per_day,
+                                line.morning_noon_evening,
+                              )}
+                            </span>
+                            {line.usage_note ? (
+                              <span className="rounded border border-border bg-white px-2 py-0.5 font-medium text-ink-muted">
+                                {line.usage_note}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
 
                         <button
@@ -1210,6 +1494,24 @@ export function PrescribeStation({
           setCancelBanner(summary);
         }}
       />
+
+      {quickPatientModal.open ? (
+        <QuickPatientModal
+          initialKeyword={quickPatientModal.keyword}
+          currentYear={currentYear}
+          onClose={() => setQuickPatientModal({ open: false, keyword: "" })}
+          onCreated={(created) => {
+            setPatientList((prev) => deduplicatePatients([created, ...prev]));
+            setSelectedPatientId(created.id);
+            setAiDraftInfo(null);
+            setAiNotice(null);
+            setQuickPatientModal({ open: false, keyword: "" });
+            setQuickPatientBanner(
+              `Đã lưu hồ sơ "${created.full_name}" và chọn sẵn để kê đơn.`,
+            );
+          }}
+        />
+      ) : null}
     </div>
   );
 }

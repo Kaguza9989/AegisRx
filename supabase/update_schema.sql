@@ -9,7 +9,10 @@
 --      (public.prescriptions + RPC cancel_prescription_restore_stock)
 --   5. Bảng lưu trạng thái "Đã uống" cho Sổ thuốc người bệnh
 --      (public.prescription_dose_logs + RPC upsert_pillbox_dose_log)
---   6. Cấu hình RLS, phân quyền truy cập (GRANT) & làm mới schema PostgREST
+--   6. Cấu hình RLS, phân quyền truy cập (GRANT)
+--   7. Bảng chỉ số sức khỏe đo tại nhà (public.patient_home_vitals)
+--   8. Dọn bản ghi bệnh nhân mẫu bị trùng an toàn (bảo toàn khóa ngoại)
+--      và chỉ mục chống trùng bệnh nhân, làm mới schema PostgREST
 -- ============================================================================
 
 BEGIN;
@@ -488,7 +491,167 @@ GRANT EXECUTE ON FUNCTION public.upsert_pillbox_dose_log(text, date, text, boole
 GRANT EXECUTE ON FUNCTION public.cancel_prescription_restore_stock(uuid, uuid, text, text)
   TO authenticated, service_role;
 
--- Thông báo PostgREST nạp lại cấu trúc bảng/cột ngay lập tức
+-- ============================================================================
+-- 7. CHỈ SỐ SỨC KHỎE ĐO TẠI NHÀ (Huyết áp / Đường huyết) — bổ sung đợt nâng cấp mới
+--    Người bệnh hoặc người thân ghi nhanh từ trang Sổ thuốc; bác sĩ xem lại
+--    trong hồ sơ bệnh nhân trước ngày tái khám. Chạy lại nhiều lần vẫn an toàn.
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.patient_home_vitals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  prescription_id uuid NOT NULL REFERENCES public.prescriptions(id) ON DELETE CASCADE,
+  patient_id uuid REFERENCES public.patients(id) ON DELETE CASCADE,
+  clinic_id uuid REFERENCES public.clinics(id) ON DELETE CASCADE,
+  share_token text NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('BLOOD_PRESSURE', 'BLOOD_SUGAR')),
+  systolic integer,
+  diastolic integer,
+  glucose_mmol numeric(4, 1),
+  level text NOT NULL DEFAULT 'NORMAL' CHECK (level IN ('NORMAL', 'WARNING', 'CRITICAL')),
+  note text NOT NULL DEFAULT '',
+  measured_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT patient_home_vitals_value_check CHECK (
+    (kind = 'BLOOD_PRESSURE'
+      AND systolic BETWEEN 50 AND 300
+      AND diastolic BETWEEN 30 AND 200)
+    OR
+    (kind = 'BLOOD_SUGAR'
+      AND glucose_mmol BETWEEN 0.5 AND 50)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_patient_home_vitals_patient_time
+  ON public.patient_home_vitals(patient_id, measured_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_patient_home_vitals_rx_time
+  ON public.patient_home_vitals(prescription_id, measured_at DESC);
+
+ALTER TABLE public.patient_home_vitals ENABLE ROW LEVEL SECURITY;
+
+-- Chủ phòng khám xem/quản lý toàn bộ số đo của bệnh nhân thuộc cơ sở mình
+DROP POLICY IF EXISTS patient_home_vitals_owner_all ON public.patient_home_vitals;
+CREATE POLICY patient_home_vitals_owner_all
+  ON public.patient_home_vitals
+  FOR ALL
+  TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM public.clinics c
+      WHERE c.id = patient_home_vitals.clinic_id
+        AND c.owner_id = auth.uid()
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1
+      FROM public.clinics c
+      WHERE c.id = patient_home_vitals.clinic_id
+        AND c.owner_id = auth.uid()
+    )
+  );
+
+-- Người bệnh/người nhà mở trang Sổ thuốc đọc & ghi số đo khi khớp đúng share_token
+DROP POLICY IF EXISTS patient_home_vitals_pillbox_select ON public.patient_home_vitals;
+CREATE POLICY patient_home_vitals_pillbox_select
+  ON public.patient_home_vitals
+  FOR SELECT
+  TO anon, authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM public.prescriptions p
+      WHERE p.id = patient_home_vitals.prescription_id
+        AND p.share_token = patient_home_vitals.share_token
+    )
+  );
+
+DROP POLICY IF EXISTS patient_home_vitals_pillbox_insert ON public.patient_home_vitals;
+CREATE POLICY patient_home_vitals_pillbox_insert
+  ON public.patient_home_vitals
+  FOR INSERT
+  TO anon, authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1
+      FROM public.prescriptions p
+      WHERE p.id = patient_home_vitals.prescription_id
+        AND p.share_token = patient_home_vitals.share_token
+    )
+  );
+
+GRANT SELECT, INSERT ON public.patient_home_vitals TO anon, authenticated;
+GRANT ALL ON public.patient_home_vitals TO service_role;
+
+-- ============================================================================
+-- 8. DỌN BẢN GHI BỆNH NHÂN MẪU BỊ TRÙNG AN TOÀN & CHẶN NHÂN BẢN Ở CẤP DB
+--    Giữ lại 1 bản ghi gốc (ưu tiên bản ghi có hồ sơ đặc biệt / lâu nhất),
+--    chuyển toàn bộ đơn thuốc & chỉ số tại nhà sang bản ghi gốc trước khi xóa
+--    bản ghi trùng để tuyệt đối không lỗi khóa ngoại.
+-- ============================================================================
+DO $$
+DECLARE
+  v_has_vitals boolean := to_regclass('public.patient_home_vitals') IS NOT NULL;
+BEGIN
+  DROP TABLE IF EXISTS pg_temp.tmp_patient_dedup;
+
+  CREATE TEMP TABLE tmp_patient_dedup ON COMMIT DROP AS
+  WITH ranked AS (
+    SELECT
+      id,
+      first_value(id) OVER (
+        PARTITION BY
+          clinic_id,
+          lower(btrim(full_name)),
+          coalesce(birth_year, -1),
+          regexp_replace(coalesce(phone, ''), '\D', '', 'g')
+        ORDER BY
+          CASE WHEN coalesce(notes, '') LIKE '%[[HOSO:%' THEN 0 ELSE 1 END,
+          CASE
+            WHEN jsonb_typeof(allergies) = 'array' THEN jsonb_array_length(allergies)
+            ELSE 0
+          END DESC,
+          created_at ASC,
+          id ASC
+      ) AS keep_id
+    FROM public.patients
+  )
+  SELECT id AS dup_id, keep_id
+  FROM ranked
+  WHERE id <> keep_id;
+
+  IF EXISTS (SELECT 1 FROM tmp_patient_dedup) THEN
+    UPDATE public.prescriptions p
+    SET patient_id = m.keep_id
+    FROM tmp_patient_dedup m
+    WHERE p.patient_id = m.dup_id;
+
+    IF v_has_vitals THEN
+      UPDATE public.patient_home_vitals v
+      SET patient_id = m.keep_id
+      FROM tmp_patient_dedup m
+      WHERE v.patient_id = m.dup_id;
+    END IF;
+
+    DELETE FROM public.patients p
+    USING tmp_patient_dedup m
+    WHERE p.id = m.dup_id;
+  END IF;
+
+  DROP TABLE IF EXISTS pg_temp.tmp_patient_dedup;
+END $$;
+
+-- Chặn nhân bản ở cấp DB đối với các hồ sơ cùng cơ sở có SĐT trùng khớp hoàn toàn
+CREATE UNIQUE INDEX IF NOT EXISTS idx_patients_clinic_identity
+  ON public.patients (
+    clinic_id,
+    lower(btrim(full_name)),
+    coalesce(birth_year, -1),
+    btrim(coalesce(phone, ''))
+  )
+  WHERE btrim(coalesce(phone, '')) <> '';
+
 NOTIFY pgrst, 'reload schema';
 
 COMMIT;

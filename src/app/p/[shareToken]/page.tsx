@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 
 import {
@@ -21,6 +22,7 @@ import {
   type DosePeriod,
 } from "@/lib/prescription-meta";
 import { isMissingSchemaError } from "@/lib/schema-compat";
+import { loadPatientHomeVitals } from "@/lib/home-vitals";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
@@ -39,7 +41,7 @@ export const metadata: Metadata = {
 
 function PillboxSkeleton() {
   return (
-    <div className="min-h-screen bg-bg-subtle px-4 py-8">
+    <div className="min-h-screen px-4 py-8">
       <div className="mx-auto max-w-4xl space-y-5">
         <div className="h-10 w-64 rounded-lg bg-border/60" />
         <div className="card h-[560px] bg-bg p-6" />
@@ -202,6 +204,7 @@ async function DigitalPillboxContent({
     paramsPromise,
     searchParamsPromise,
   ]);
+  await connection();
   if (!shareToken || shareToken.length < 8) {
     notFound();
   }
@@ -305,7 +308,7 @@ async function DigitalPillboxContent({
     );
   }
 
-  const { todayStr, currentYear } = getVietnamTodayInfo();
+  const { todayStr, currentYear, currentHour } = getVietnamTodayInfo();
   const scheduleSlots = Array.isArray(prescription.schedule_plan)
     ? (prescription.schedule_plan as unknown as ScheduleSlot[])
     : [];
@@ -334,6 +337,11 @@ async function DigitalPillboxContent({
     // Bỏ qua lỗi đọc bảng phụ để không chặn hiển thị Sổ thuốc
   }
   const meta = { ...baseMeta, dose_checkins: mergedCheckins };
+  const initialVitals = await loadPatientHomeVitals(
+    admin,
+    prescription.patient_id,
+    8,
+  );
   const { sessions, printableItems } = buildSessionsAndPrintable(
     items,
     drugMap,
@@ -372,6 +380,8 @@ async function DigitalPillboxContent({
       bankAccount={bankAccount}
       bankAccountName={bankAccountName}
       pillboxAbsoluteUrl={`${appBaseUrl}/p/${shareToken}`}
+      initialVitals={initialVitals}
+      currentHour={currentHour}
       autoPrint={sp.print === "1"}
     />
   );

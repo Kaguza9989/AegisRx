@@ -74,14 +74,30 @@
 
 @layer base {
   html {
-    background: var(--bg);
+    background: #f8fafc;
   }
 
+  /*
+   * Nền y tế hiện đại có chiều sâu:
+   *  - Dải ánh sáng loang mềm (mesh gradient) xanh dương #E0F2FE pha xanh ngọc #ECFEFF ở nửa trên
+   *  - Họa tiết lưới chấm siêu mảnh, độ mờ thấp
+   *  - Hòa mượt xuống nền sáng #F8FAFC
+   */
   body {
-    background: var(--bg);
     color: var(--ink);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    background-color: #f8fafc;
+    background-image:
+      radial-gradient(rgba(2, 132, 199, 0.13) 1px, transparent 1.2px),
+      radial-gradient(900px 520px at 8% -6%, rgba(224, 242, 254, 0.95), transparent 70%),
+      radial-gradient(820px 480px at 92% -4%, rgba(236, 254, 255, 0.95), transparent 68%),
+      radial-gradient(700px 360px at 55% 8%, rgba(186, 230, 253, 0.42), transparent 72%),
+      linear-gradient(180deg, #e0f2fe 0%, #ecfeff 24%, #f8fafc 62%);
+    background-size: 22px 22px, auto, auto, auto, 100% 100%;
+    background-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+    background-position: 0 0, 0 0, 0 0, 0 0, 0 0;
+    min-height: 100vh;
   }
 
   *,
@@ -102,11 +118,45 @@
 }
 
 @layer components {
+  /* Thẻ thông tin: nền trắng bán trong suốt, viền mảnh, bóng êm nhiều lớp, nổi nhẹ khi rê chuột */
   .card {
-    background: var(--bg);
+    background: rgba(255, 255, 255, 0.9);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
     border: 1px solid var(--border);
-    border-radius: 0.5rem;
-    box-shadow: none;
+    border-radius: 0.75rem;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.04),
+      0 4px 10px rgba(15, 23, 42, 0.04),
+      0 12px 28px rgba(2, 132, 199, 0.06);
+    transition:
+      box-shadow 200ms ease,
+      transform 200ms ease,
+      border-color 200ms ease;
+  }
+  .card:hover {
+    transform: translateY(-1px);
+    border-color: var(--border-accent);
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.05),
+      0 8px 18px rgba(15, 23, 42, 0.06),
+      0 20px 40px rgba(2, 132, 199, 0.12);
+  }
+  [role="dialog"] .card:hover {
+    transform: none;
+  }
+
+  /* Ô số liệu liền mạch (lưới kẻ mảnh) có nền kính mờ */
+  .glass-panel {
+    background: rgba(255, 255, 255, 0.9);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.04),
+      0 4px 10px rgba(15, 23, 42, 0.04),
+      0 12px 28px rgba(2, 132, 199, 0.06);
   }
 
   .stat-num {
@@ -165,7 +215,16 @@
 
 @media print {
   body {
-    background: #ffffff;
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+  .card,
+  .glass-panel {
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    transform: none !important;
+    background: #ffffff !important;
   }
   .no-print {
     display: none !important;

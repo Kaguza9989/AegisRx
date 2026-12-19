@@ -11,6 +11,7 @@ import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
 import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
 import { addDaysIso } from "@/lib/prescription-meta";
+import { deduplicatePatients } from "@/lib/patient-dedup";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
   type Patient,
@@ -79,7 +80,9 @@ async function PrescribeDataLoader({
     getClinicLegalProfile(ctx.db, ctx.clinic.id),
   ]);
 
-  const patients = (patientsRes.data ?? []) as Patient[];
+  const rawPatients = (patientsRes.data ?? []) as Patient[];
+  const rawPatientNameMap = new Map(rawPatients.map((p) => [p.id, p.full_name]));
+  const patients = deduplicatePatients(rawPatients);
   const patientMap = new Map(patients.map((p) => [p.id, p]));
   const ingMap = new Map(bundle.ingredients.map((i) => [i.id, i]));
 
@@ -110,7 +113,10 @@ async function PrescribeDataLoader({
     (prescRes.data ?? []) as Prescription[]
   ).map((p) => ({
     ...p,
-    patient_name: patientMap.get(p.patient_id)?.full_name ?? "Bệnh nhân",
+    patient_name:
+      patientMap.get(p.patient_id)?.full_name ??
+      rawPatientNameMap.get(p.patient_id) ??
+      "Bệnh nhân",
   }));
 
   return (

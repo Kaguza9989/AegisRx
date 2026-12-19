@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  Area,
   CartesianGrid,
-  Line,
-  LineChart,
+  ComposedChart,
   Tooltip,
   XAxis,
   YAxis,
@@ -15,6 +15,56 @@ export interface TrendPoint {
   prescriptions: number;
   alerts: number;
 }
+
+interface TooltipEntry {
+  dataKey?: string | number;
+  value?: unknown;
+}
+
+function TrendTooltip({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: ReadonlyArray<TooltipEntry>;
+  label?: string | number;
+}): ReactNode {
+  if (!active || !payload || payload.length === 0) return null;
+
+  const rx = Number(payload.find((p) => p.dataKey === "prescriptions")?.value ?? 0);
+  const alerts = Number(payload.find((p) => p.dataKey === "alerts")?.value ?? 0);
+  const ratio = rx > 0 ? Math.round((alerts / rx) * 100) : 0;
+
+  return (
+    <div className="min-w-[180px] rounded-lg border border-border bg-white/95 px-3.5 py-3 text-xs shadow-[0_8px_24px_rgba(15,23,42,0.12)] backdrop-blur-sm">
+      <p className="mb-2 border-b border-border pb-1.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+        Ngày {label}
+      </p>
+      <div className="space-y-1.5">
+        <p className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-ink-muted">
+            <span className="h-2 w-2 rounded-full bg-primary" />
+            Đơn đã kê
+          </span>
+          <span className="stat-num font-bold text-ink">{rx} đơn</span>
+        </p>
+        <p className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-ink-muted">
+            <span className="h-2 w-2 rounded-full bg-[#F97316]" />
+            Cảnh báo đã chặn
+          </span>
+          <span className="stat-num font-bold text-[#C2410C]">{alerts} lượt</span>
+        </p>
+      </div>
+      <p className="mt-2 border-t border-border pt-1.5 text-[11px] text-ink-muted">
+        Tỷ lệ cần lưu ý: <strong className="text-ink">{ratio}%</strong>
+      </p>
+    </div>
+  );
+}
+
+const CHART_HEIGHT = 224;
 
 export function OverviewTrendChart({ data }: { data: TrendPoint[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -38,17 +88,27 @@ export function OverviewTrendChart({ data }: { data: TrendPoint[] }) {
   }, []);
 
   return (
-    <div ref={containerRef} className="h-[188px] w-full">
+    <div ref={containerRef} style={{ height: CHART_HEIGHT }} className="w-full">
       {chartWidth > 0 ? (
-        <LineChart
+        <ComposedChart
           width={chartWidth}
-          height={188}
+          height={CHART_HEIGHT}
           data={data}
-          margin={{ top: 10, right: 12, left: -24, bottom: 2 }}
+          margin={{ top: 12, right: 14, left: -22, bottom: 2 }}
         >
+          <defs>
+            <linearGradient id="trendRxFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#0284C7" stopOpacity={0.34} />
+              <stop offset="100%" stopColor="#0284C7" stopOpacity={0.02} />
+            </linearGradient>
+            <linearGradient id="trendAlertFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#F97316" stopOpacity={0.32} />
+              <stop offset="100%" stopColor="#F97316" stopOpacity={0.02} />
+            </linearGradient>
+          </defs>
           <CartesianGrid
             stroke="#E2E8F0"
-            strokeDasharray="2 2"
+            strokeDasharray="3 3"
             vertical={false}
           />
           <XAxis
@@ -64,38 +124,38 @@ export function OverviewTrendChart({ data }: { data: TrendPoint[] }) {
             tick={{ fontSize: 11, fill: "#64748B" }}
           />
           <Tooltip
-            contentStyle={{
-              backgroundColor: "#FFFFFF",
-              border: "1px solid #E2E8F0",
-              borderRadius: "6px",
-              boxShadow: "none",
-              fontSize: "12px",
-              color: "#0F172A",
-            }}
-            labelStyle={{ fontWeight: 700, marginBottom: "4px" }}
+            cursor={{ stroke: "#BAE6FD", strokeWidth: 1.5 }}
+            content={(props) => (
+              <TrendTooltip
+                active={props.active}
+                payload={props.payload as ReadonlyArray<TooltipEntry>}
+                label={props.label}
+              />
+            )}
           />
-          <Line
+          <Area
             type="monotone"
             dataKey="prescriptions"
             name="Đơn đã kê"
             stroke="#0284C7"
-            strokeWidth={2}
-            dot={{ r: 2.5, fill: "#0284C7", strokeWidth: 0 }}
-            activeDot={{ r: 4.5, fill: "#0284C7", stroke: "#E0F2FE", strokeWidth: 3 }}
+            strokeWidth={2.5}
+            fill="url(#trendRxFill)"
+            dot={{ r: 3, fill: "#FFFFFF", stroke: "#0284C7", strokeWidth: 2 }}
+            activeDot={{ r: 5.5, fill: "#0284C7", stroke: "#E0F2FE", strokeWidth: 3 }}
             isAnimationActive={false}
           />
-          <Line
+          <Area
             type="monotone"
             dataKey="alerts"
-            name="Lượt cảnh báo"
-            stroke="#D97706"
-            strokeWidth={1.75}
-            strokeDasharray="4 3"
-            dot={{ r: 2, fill: "#D97706", strokeWidth: 0 }}
-            activeDot={{ r: 4, fill: "#D97706", stroke: "#FEF3C7", strokeWidth: 3 }}
+            name="Cảnh báo đã chặn"
+            stroke="#F97316"
+            strokeWidth={2.25}
+            fill="url(#trendAlertFill)"
+            dot={{ r: 3, fill: "#FFFFFF", stroke: "#F97316", strokeWidth: 2 }}
+            activeDot={{ r: 5, fill: "#F97316", stroke: "#FFEDD5", strokeWidth: 3 }}
             isAnimationActive={false}
           />
-        </LineChart>
+        </ComposedChart>
       ) : (
         <div className="flex h-full items-center justify-center rounded border border-dashed border-border bg-bg-subtle text-xs text-ink-muted">
           Đang hiển thị biểu đồ...
