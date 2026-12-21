@@ -61,7 +61,7 @@ export async function POST(
 
   if (updateErr) {
     return NextResponse.json(
-      { error: `Không thể cấp mã Doctor Pass: ${updateErr.message}` },
+      { error: `Không thể cấp mã xem đơn tạm: ${updateErr.message}` },
       { status: 500 },
     );
   }

@@ -10,12 +10,21 @@ import {
 import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
 import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
-import { addDaysIso } from "@/lib/prescription-meta";
+import {
+  addDaysIso,
+  extractPrescriptionMeta,
+  getCheckinKey,
+  sanitizeSafetyReportForClient,
+  type DoseCheckinRecord,
+  type DosePeriod,
+} from "@/lib/prescription-meta";
 import { deduplicatePatients } from "@/lib/patient-dedup";
+import { computePrescriptionAdherenceSummary } from "@/lib/reminders/adherence";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
   type Patient,
   type Prescription,
+  type PrescriptionItem,
 } from "@/lib/types";
 
 export const metadata: Metadata = {
@@ -40,7 +49,7 @@ function PrescribeSkeleton() {
 async function PrescribeDataLoader({
   searchParamsPromise,
 }: {
-  searchParamsPromise: Promise<{ patientId?: string }>;
+  searchParamsPromise: Promise<{ patientId?: string; drugCode?: string }>;
 }) {
   const [ctx, sp] = await Promise.all([
     getClinicSessionContext(),
@@ -109,15 +118,99 @@ async function PrescribeDataLoader({
     ingredients: drugIngByDrug.get(d.id) ?? [],
   }));
 
-  const recentPrescriptions: RecentPrescriptionView[] = (
-    (prescRes.data ?? []) as Prescription[]
-  ).map((p) => ({
-    ...p,
-    patient_name:
-      patientMap.get(p.patient_id)?.full_name ??
-      rawPatientNameMap.get(p.patient_id) ??
-      "Bệnh nhân",
-  }));
+  const rawPrescs = (prescRes.data ?? []) as Prescription[];
+  const rxIds = rawPrescs.map((r) => r.id);
+
+  const [rxItemsRes, rxLogsRes] =
+    rxIds.length > 0
+      ? await Promise.all([
+          ctx.db
+            .from("prescription_items")
+            .select("prescription_id, doses_per_day, days_supply")
+            .in("prescription_id", rxIds),
+          ctx.db
+            .from("prescription_dose_logs")
+            .select("prescription_id, dose_date, period, taken, taken_at")
+            .in("prescription_id", rxIds),
+        ])
+      : [{ data: [] as unknown[] }, { data: [] as unknown[] }];
+
+  const itemsByRx = new Map<
+    string,
+    Array<Pick<PrescriptionItem, "prescription_id" | "doses_per_day" | "days_supply">>
+  >();
+  for (const it of (rxItemsRes.data ?? []) as Array<
+    Pick<PrescriptionItem, "prescription_id" | "doses_per_day" | "days_supply">
+  >) {
+    const arr = itemsByRx.get(it.prescription_id) ?? [];
+    arr.push(it);
+    itemsByRx.set(it.prescription_id, arr);
+  }
+
+  const logsByRx = new Map<string, Record<string, DoseCheckinRecord>>();
+  for (const row of (rxLogsRes.data ?? []) as Array<{
+    prescription_id: string;
+    dose_date: string;
+    period: DosePeriod;
+    taken: boolean;
+    taken_at: string;
+  }>) {
+    const map = logsByRx.get(row.prescription_id) ?? {};
+    map[getCheckinKey(row.dose_date, row.period)] = {
+      taken: Boolean(row.taken),
+      taken_at: row.taken_at,
+    };
+    logsByRx.set(row.prescription_id, map);
+  }
+
+  const recentPrescriptions: RecentPrescriptionView[] = rawPrescs.map((p) => {
+    const meta = extractPrescriptionMeta(p.safety_report);
+    const mergedCheckins: Record<string, DoseCheckinRecord> = {
+      ...(meta.dose_checkins ?? {}),
+      ...(logsByRx.get(p.id) ?? {}),
+    };
+    const rxItems = itemsByRx.get(p.id) ?? [];
+    const maxPerDay = Math.max(
+      1,
+      ...rxItems.map((i) => Number(i.doses_per_day) || 1),
+    );
+    const maxDays = Math.max(
+      1,
+      ...rxItems.map((i) => Number(i.days_supply) || 1),
+    );
+    const periods: DosePeriod[] = [];
+    if (rxItems.length > 0) {
+      if (maxPerDay >= 1) periods.push("MORNING");
+      if (maxPerDay >= 3) periods.push("NOON");
+      if (maxPerDay >= 2) periods.push("EVENING");
+    }
+    const adherence = computePrescriptionAdherenceSummary({
+      prescriptionId: p.id,
+      prescriptionStatus: p.status,
+      createdAtIso: p.created_at,
+      dispensedAtIso: p.dispensed_at,
+      daysSupply: maxDays,
+      activePeriods: periods,
+      checkins: mergedCheckins,
+      timezone: meta.reminder_config?.timezone,
+      consentGranted: meta.reminder_config?.is_granted,
+      scheduleVersion: meta.reminder_config?.schedule_version ?? 1,
+      windowDays: 7,
+    });
+
+    return {
+      ...p,
+      safety_report: sanitizeSafetyReportForClient(p.safety_report),
+      patient_name:
+        patientMap.get(p.patient_id)?.full_name ??
+        rawPatientNameMap.get(p.patient_id) ??
+        "Bệnh nhân",
+      adherence_percent: adherence.adherence_percent,
+      taken_slots: adherence.taken_slots,
+      missed_slots: adherence.missed_slots,
+      reminder_granted: adherence.consent_granted,
+    };
+  });
 
   return (
     <PrescribeStation
@@ -129,6 +222,7 @@ async function PrescribeDataLoader({
       todayStr={todayStr}
       defaultValidUntilStr={defaultValidUntilStr}
       initialPatientId={sp.patientId}
+      initialDrugCode={sp.drugCode}
       currentYear={currentYear}
     />
   );
@@ -137,7 +231,7 @@ async function PrescribeDataLoader({
 export default function PrescribePage({
   searchParams,
 }: {
-  searchParams: Promise<{ patientId?: string }>;
+  searchParams: Promise<{ patientId?: string; drugCode?: string }>;
 }) {
   return (
     <Suspense fallback={<PrescribeSkeleton />}>

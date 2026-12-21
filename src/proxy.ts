@@ -4,7 +4,11 @@ import { NextResponse, type NextRequest } from "next/server";
 function isPublicPath(pathname: string): boolean {
   if (pathname === "/") return true;
   if (pathname === "/p" || pathname.startsWith("/p/")) return true;
+  if (pathname === "/drugs" || pathname.startsWith("/drugs/")) return true;
   if (pathname === "/doctor-pass" || pathname.startsWith("/doctor-pass/")) {
+    return true;
+  }
+  if (pathname === "/sw.js" || pathname === "/manifest.webmanifest") {
     return true;
   }
   return false;

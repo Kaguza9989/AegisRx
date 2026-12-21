@@ -655,3 +655,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_patients_clinic_identity
 NOTIFY pgrst, 'reload schema';
 
 COMMIT;
+
+-- Lưu ý v1 (Tra cứu thuốc & Nhắc uống thuốc Web Push):
+-- Chạy thêm file supabase/v1_reminders_and_drug_lookup.sql để tạo/cập nhật:
+--   - Các cột chuyên khảo trên public.drugs (indications, dosage_guide, contraindications, side_effects, reference_source, review_status...)
+--   - public.notification_consents
+--   - public.push_subscriptions (chỉ service_role)
+--   - public.medication_reminder_schedules
+--   - Bổ sung cột status, source, note trên public.prescription_dose_logs
+--   - Khóa chặt RLS cho anon trên các bảng nhạy cảm

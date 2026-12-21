@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
@@ -18,11 +17,17 @@ import { parsePatientProfile } from "@/lib/patient-profile";
 import {
   extractPrescriptionMeta,
   getCheckinKey,
+  sanitizeSafetyReportForClient,
   type DoseCheckinRecord,
   type DosePeriod,
 } from "@/lib/prescription-meta";
 import { isMissingSchemaError } from "@/lib/schema-compat";
 import { loadPatientHomeVitals } from "@/lib/home-vitals";
+import { triggerOpportunisticReminderSweep } from "@/lib/reminders/dispatcher";
+import {
+  isDemoPatientName,
+  verifyPillboxAccess,
+} from "@/lib/security/pillbox-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
@@ -33,11 +38,24 @@ import {
   type PrescriptionItem,
 } from "@/lib/types";
 
-export const metadata: Metadata = {
-  title: "Sổ thuốc người bệnh — AegisRx",
-  description:
-    "Xem lịch uống thuốc Sáng - Trưa - Tối, nghe đọc hướng dẫn và đánh dấu Đã uống cho người bệnh.",
-};
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ shareToken: string }>;
+}): Promise<Metadata> {
+  const { shareToken } = await params;
+  return {
+    title: "Sổ thuốc người bệnh — AegisRx",
+    description:
+      "Xem lịch uống thuốc Sáng - Trưa - Tối, bật nhắc giờ Web Push, nghe đọc hướng dẫn và đánh dấu Đã uống cho người bệnh.",
+    manifest: `/api/pillbox/${encodeURIComponent(shareToken)}/manifest`,
+    appleWebApp: {
+      capable: true,
+      statusBarStyle: "default",
+      title: "Sổ thuốc AegisRx",
+    },
+  };
+}
 
 function PillboxSkeleton() {
   return (
@@ -73,8 +91,10 @@ function buildSessionsAndPrintable(
             ? noon
             : evening;
       for (const d of slot.drugs) {
+        const drugRow = drugMap.get(d.drug_id);
         target.push({
           key: `${slot.slot_id}-${d.drug_id}`,
+          drug_code: drugRow?.code ?? null,
           brand_name: d.brand_name,
           dose_text: `${d.dose_units_per_take} ${d.unit}`,
           instruction: d.meal_instruction,
@@ -117,6 +137,7 @@ function buildSessionsAndPrintable(
       if (entry.m > 0) {
         morning.push({
           key: `m-${item.id}`,
+          drug_code: drug?.code ?? null,
           brand_name: brand,
           dose_text: `${entry.m} ${unit}`,
           instruction: meal,
@@ -126,6 +147,7 @@ function buildSessionsAndPrintable(
       if (entry.n > 0) {
         noon.push({
           key: `n-${item.id}`,
+          drug_code: drug?.code ?? null,
           brand_name: brand,
           dose_text: `${entry.n} ${unit}`,
           instruction: meal,
@@ -135,6 +157,7 @@ function buildSessionsAndPrintable(
       if (entry.e > 0) {
         evening.push({
           key: `e-${item.id}`,
+          drug_code: drug?.code ?? null,
           brand_name: brand,
           dose_text: `${entry.e} ${unit}`,
           instruction: meal,
@@ -226,7 +249,7 @@ async function DigitalPillboxContent({
     itemsRes,
     catalogRes,
     legalProfile,
-    cookieStore,
+    accessCheck,
     doseLogsRes,
   ] = await Promise.all([
     admin
@@ -255,7 +278,7 @@ async function DigitalPillboxContent({
       .eq("is_global", true)
       .order("brand_name", { ascending: true }),
     getClinicLegalProfile(admin, prescription.clinic_id),
-    cookies(),
+    verifyPillboxAccess(shareToken),
     admin
       .from("prescription_dose_logs")
       .select("dose_date, period, taken, taken_at")
@@ -264,23 +287,22 @@ async function DigitalPillboxContent({
 
   const clinic = clinicRes.data;
   const patient = patientRes.data;
-  const isUnlocked =
-    cookieStore.get(`agx_pb_${shareToken}`)?.value === "1" ||
-    sp.print === "1";
+  // Bảo mật chặt: bỏ bypass `?print=1` cho người lạ; chỉ cookie đúng shareToken hoặc chủ phòng khám đã đăng nhập mới mở được
+  const isUnlocked = accessCheck.authorized;
 
-  // Lớp bảo mật nhẹ: yêu cầu nhập 4 số cuối SĐT hoặc năm sinh (trừ khi mở in nhanh)
   if (!isUnlocked && patient) {
     const phoneDigits = (patient.phone ?? "").replace(/\D/g, "");
     const { profile } = parsePatientProfile(patient.notes);
     const guardianDigits = profile.guardianPhone.replace(/\D/g, "");
-    const demoHint =
-      phoneDigits.length >= 4
+    const demoHint = isDemoPatientName(patient.full_name)
+      ? phoneDigits.length >= 4
         ? phoneDigits.slice(-4)
         : guardianDigits.length >= 4
           ? guardianDigits.slice(-4)
           : patient.birth_year
             ? String(patient.birth_year)
-            : "1990";
+            : null
+      : null;
 
     return (
       <PillboxPrivacyGate
@@ -353,8 +375,15 @@ async function DigitalPillboxContent({
   const bankAccountName = clinic?.bank_account_name || "PHONG KHAM AEGISRX";
   const vietQrUrl = `https://img.vietqr.io/image/${encodeURIComponent(bankBin)}-${encodeURIComponent(bankAccount)}-compact2.png?amount=${Math.round(Number(prescription.total_amount))}&addInfo=${encodeURIComponent(`AEGISRX ${prescription.code}`)}&accountName=${encodeURIComponent(bankAccountName)}`;
   const appBaseUrl = (
-    process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"
+    process.env.NEXT_PUBLIC_APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000")
   ).replace(/\/+$/, "");
+
+  const safePrescription: Prescription = {
+    ...prescription,
+    safety_report: sanitizeSafetyReportForClient(prescription.safety_report),
+  };
+
+  triggerOpportunisticReminderSweep();
 
   return (
     <ElderlyPillboxView
@@ -364,7 +393,7 @@ async function DigitalPillboxContent({
       isClinicVerified={legalProfile.verification_status === "VERIFIED"}
       patient={patient}
       currentYear={currentYear}
-      prescription={prescription}
+      prescription={safePrescription}
       meta={meta}
       todayStr={todayStr}
       sessions={sessions}

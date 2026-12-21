@@ -8,8 +8,9 @@ import {
   type SafetyEngineItem,
 } from "@/lib/clinical/safety-engine";
 import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
+import { verifyPillboxAccess } from "@/lib/security/pillbox-access";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { Patient, Prescription, PrescriptionItem } from "@/lib/types";
+import type { Patient, PrescriptionItem } from "@/lib/types";
 
 const outsideItemSchema = z.object({
   drug_id: z.string().nullable().optional(),
@@ -54,32 +55,33 @@ export async function POST(request: Request) {
   let targetPrescriptionId: string | null = prescription_id ?? null;
 
   if (share_token) {
-    const admin = createAdminClient();
-    const { data: rx } = await admin
-      .from("prescriptions")
-      .select("id, clinic_id, patient_id")
-      .eq("share_token", share_token)
-      .maybeSingle<Pick<Prescription, "id" | "clinic_id" | "patient_id">>();
-
-    if (!rx) {
+    const access = await verifyPillboxAccess(share_token);
+    if (!access.prescription) {
       return NextResponse.json(
         { error: "Không tìm thấy sổ thuốc tương ứng." },
         { status: 404 },
       );
     }
+    if (!access.authorized) {
+      return NextResponse.json(
+        { error: "Vui lòng xác nhận mở khóa Sổ thuốc trước khi kiểm tra thuốc." },
+        { status: 401 },
+      );
+    }
 
+    const admin = createAdminClient();
     const { data: pat } = await admin
       .from("patients")
       .select(
         "id, clinic_id, full_name, birth_year, weight_kg, phone, allergies, notes, created_at",
       )
-      .eq("id", rx.patient_id)
+      .eq("id", access.prescription.patient_id)
       .maybeSingle<Patient>();
 
     db = admin;
-    clinicId = rx.clinic_id;
+    clinicId = access.prescription.clinic_id;
     targetPatient = pat;
-    targetPrescriptionId = rx.id;
+    targetPrescriptionId = access.prescription.id;
   } else {
     const ctx = await getClinicSessionContext();
     if (!ctx) {

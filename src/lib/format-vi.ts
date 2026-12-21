@@ -53,13 +53,23 @@ export function translateAuditActionVi(action: string): string {
     PATIENT_UPDATED: "Cập nhật hồ sơ bệnh nhân",
     PRESCRIPTION_CREATED: "Lập đơn thuốc mới",
     PRESCRIPTION_DISPENSED: "Xuất đơn thuốc (ưu tiên lô sắp hết hạn)",
+    PRESCRIPTION_DISPENSED_OVERRIDE:
+      "Xuất đơn có cảnh báo (bác sĩ đã xác nhận trách nhiệm)",
     PRESCRIPTION_CANCELLED: "Hủy đơn thuốc & hoàn trả tồn kho",
+    PRESCRIPTION_UPDATED: "Sửa đơn thuốc & đồng bộ lại lịch nhắc",
+    DRUG_PHARMACIST_REVIEWED: "Dược sĩ thẩm định thông tin thuốc",
+    REMINDER_CONSENT_UPDATED: "Cập nhật đồng ý nhận nhắc uống thuốc",
     DOCTOR_PASS_CREATED: "Cấp mã xem đơn tạm (15 phút)",
     DOCTOR_PASS_ISSUED: "Cấp mã xem đơn tạm (15 phút)",
     DOCTOR_PASS_VERIFIED: "Mở xem đơn bằng mã tạm",
+    DOCTOR_PASS_SELF_DESTRUCTED:
+      "Mã xem đơn tạm tự hủy do nhập sai quá số lần",
     API_KEY_CREATED: "Tạo khóa kết nối chia sẻ dữ liệu",
     API_KEY_REVOKED: "Thu hồi khóa kết nối",
+    FHIR_BUNDLE_EXPORTED: "Xuất dữ liệu đơn thuốc chuẩn liên thông y tế",
     STRESS_TEST_EXECUTED: "Kiểm tra trừ kho đồng thời",
+    FEFO_STRESS_TEST_EXECUTED: "Kiểm tra trừ kho đồng thời nhiều luồng",
+    DEMO_ACTIVITY_SEEDED: "Nạp dữ liệu hoạt động mẫu 7 ngày",
   };
   return map[action] ?? action;
 }

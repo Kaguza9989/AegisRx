@@ -691,7 +691,7 @@ export function SettingsManager({
               {runningStress ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                  Đang bắn {concurrency} luồng...
+                  Đang kiểm tra {concurrency} luồng đồng thời...
                 </>
               ) : (
                 <>

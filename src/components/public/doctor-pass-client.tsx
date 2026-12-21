@@ -13,7 +13,9 @@ import {
   Unlock,
 } from "lucide-react";
 
+import { PatientSpecialBadges } from "@/components/patients/patient-special-badges";
 import type { SafetyReport, ScheduleSlot } from "@/lib/clinical/safety-engine";
+import { parsePatientProfile } from "@/lib/patient-profile";
 
 interface VerifiedDossier {
   clinic: { name: string; address: string | null; phone: string | null } | null;
@@ -62,6 +64,7 @@ interface DoctorPassClientProps {
   hasActivePass: boolean;
   expiresAt: string | null;
   initialRemainingMs: number;
+  currentYear: number;
 }
 
 function formatRemaining(ms: number): string {
@@ -79,6 +82,7 @@ export function DoctorPassClient({
   hasActivePass,
   expiresAt,
   initialRemainingMs,
+  currentYear,
 }: DoctorPassClientProps) {
   const [pin, setPin] = useState("");
   const [loading, setLoading] = useState(false);
@@ -256,11 +260,27 @@ export function DoctorPassClient({
                     {dossier.patient?.weight_kg ?? "—"} kg · SĐT:{" "}
                     {dossier.patient?.phone || "—"}
                   </p>
-                  {dossier.patient?.notes ? (
-                    <p className="mt-1.5 text-xs text-ink">
-                      <strong>Ghi chú:</strong> {dossier.patient.notes}
-                    </p>
-                  ) : null}
+                  {(() => {
+                    if (!dossier.patient) return null;
+                    const parsedNotes = parsePatientProfile(dossier.patient.notes);
+                    return (
+                      <>
+                        <div className="mt-2">
+                          <PatientSpecialBadges
+                            notes={dossier.patient.notes}
+                            birthYear={dossier.patient.birth_year}
+                            weightKg={dossier.patient.weight_kg}
+                            currentYear={currentYear}
+                          />
+                        </div>
+                        {parsedNotes.cleanNotes ? (
+                          <p className="mt-1.5 text-xs text-ink">
+                            <strong>Ghi chú:</strong> {parsedNotes.cleanNotes}
+                          </p>
+                        ) : null}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div>

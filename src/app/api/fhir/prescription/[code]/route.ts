@@ -295,6 +295,103 @@ export async function GET(
     };
   });
 
+  const medicationResources = drugs.map((drug) => {
+    const comps = drugIngredients
+      .filter((di) => di.drug_id === drug.id)
+      .map((di) => {
+        const ing = ingMap.get(di.ingredient_id);
+        return {
+          itemCodeableConcept: {
+            coding: [
+              {
+                system: "urn:aegisrx:fhir:active-ingredients",
+                code: ing?.code ?? di.ingredient_id,
+                display: ing?.name ?? "Active Ingredient",
+              },
+            ],
+          },
+          strength: {
+            numerator: {
+              value: Number(di.amount_mg),
+              unit: "mg",
+              system: "http://unitsofmeasure.org",
+              code: "mg",
+            },
+            denominator: {
+              value: 1,
+              unit: drug.unit,
+            },
+          },
+        };
+      });
+
+    return {
+      resourceType: "Medication",
+      id: drug.id,
+      code: {
+        coding: [
+          {
+            system: "urn:aegisrx:fhir:drugs",
+            code: drug.code,
+            display: drug.brand_name,
+          },
+        ],
+        text: drug.brand_name,
+      },
+      form: drug.dosage_form ? { text: drug.dosage_form } : undefined,
+      ingredient: comps,
+    };
+  });
+
+  const rawReport =
+    prescription.safety_report && typeof prescription.safety_report === "object"
+      ? (prescription.safety_report as {
+          alerts?: Array<{
+            id?: string;
+            type?: string;
+            severity?: string;
+            title?: string;
+            description?: string;
+            clinical_advice?: string;
+          }>;
+        })
+      : null;
+
+  const detectedIssueResources = (rawReport?.alerts ?? []).map((alert, idx) => ({
+    resourceType: "DetectedIssue",
+    id: `${prescription.id}-issue-${idx + 1}`,
+    status: prescription.override_reason ? "mitigated" : "final",
+    code: {
+      coding: [
+        {
+          system: "urn:aegisrx:fhir:safety-alert-type",
+          code: alert.type ?? "CLINICAL_ALERT",
+          display: alert.title ?? "Cảnh báo an toàn thuốc",
+        },
+      ],
+      text: alert.title ?? "Cảnh báo an toàn thuốc",
+    },
+    severity:
+      alert.severity === "CRITICAL"
+        ? "high"
+        : alert.severity === "WARNING"
+          ? "moderate"
+          : "low",
+    patient: {
+      reference: `Patient/${prescription.patient_id}`,
+      display: patient?.full_name ?? "Patient",
+    },
+    detail: alert.description ?? undefined,
+    mitigation: alert.clinical_advice
+      ? [
+          {
+            action: { text: alert.clinical_advice },
+            date: prescription.dispensed_at ?? prescription.created_at,
+          },
+        ]
+      : undefined,
+  }));
+
   const fhirBundle = {
     resourceType: "Bundle",
     id: `aegisrx-${prescription.code}`,
@@ -313,9 +410,17 @@ export async function GET(
         fullUrl: `urn:uuid:${patientResource.id}`,
         resource: patientResource,
       },
+      ...medicationResources.map((med) => ({
+        fullUrl: `urn:uuid:${med.id}`,
+        resource: med,
+      })),
       ...medicationRequests.map((mr) => ({
         fullUrl: `urn:uuid:${mr.id}`,
         resource: mr,
+      })),
+      ...detectedIssueResources.map((issue) => ({
+        fullUrl: `urn:uuid:${issue.id}`,
+        resource: issue,
       })),
     ],
   };

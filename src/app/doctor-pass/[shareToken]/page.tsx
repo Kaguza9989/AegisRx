@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 
 import { DoctorPassClient } from "@/components/public/doctor-pass-client";
+import { getVietnamTodayInfo } from "@/lib/db-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const metadata: Metadata = {
@@ -81,6 +82,8 @@ async function DoctorPassLoader({
     notFound();
   }
 
+  const { currentYear } = getVietnamTodayInfo();
+
   return (
     <DoctorPassClient
       shareToken={shareToken}
@@ -89,6 +92,7 @@ async function DoctorPassLoader({
       hasActivePass={meta.hasActivePass}
       expiresAt={meta.expiresAt}
       initialRemainingMs={meta.initialRemainingMs}
+      currentYear={currentYear}
     />
   );
 }

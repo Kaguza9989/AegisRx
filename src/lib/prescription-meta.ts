@@ -11,6 +11,35 @@ export interface RestoredBatchRecord {
 export interface DoseCheckinRecord {
   taken: boolean;
   taken_at: string;
+  note?: string;
+  source?: "PATIENT_WEB" | "PUSH_ACTION" | "AUTO_MISSED" | "CLINIC";
+}
+
+export interface ReminderScheduleMetaEntry {
+  period: DosePeriod;
+  remind_time: string;
+  status: "ACTIVE" | "PAUSED" | "CANCELLED";
+  last_sent_date: string | null;
+  start_date: string;
+  end_date: string;
+  drugs_summary: Array<{
+    drug_id: string;
+    drug_code?: string;
+    brand_name: string;
+    dose_text: string;
+    meal_instruction: string;
+  }>;
+}
+
+export interface ReminderConfigMeta {
+  is_granted: boolean;
+  channel: "WEB_PUSH";
+  timezone: string;
+  device_platform: string | null;
+  consented_at: string | null;
+  revoked_at: string | null;
+  schedule_version: number;
+  schedules: ReminderScheduleMetaEntry[];
 }
 
 export interface PrescriptionMeta {
@@ -29,6 +58,10 @@ export interface PrescriptionMeta {
   dose_checkins?: Record<string, DoseCheckinRecord>;
   /** Chỉ số đo tại nhà lưu dự phòng khi chưa có bảng riêng. */
   home_vitals?: HomeVital[];
+  /** Cấu hình lịch nhắc & đồng ý nhận thông báo (không chứa khóa push bí mật). */
+  reminder_config?: ReminderConfigMeta;
+  /** Lịch sử chỉnh sửa đơn thuốc gần nhất. */
+  updated_at?: string | null;
 }
 
 export function addDaysIso(dateStr: string, days: number): string {
@@ -37,6 +70,29 @@ export function addDaysIso(dateStr: string, days: number): string {
   const next = new Date(baseMs);
   next.setUTCDate(next.getUTCDate() + days);
   return next.toISOString().slice(0, 10);
+}
+
+/**
+ * Xóa bỏ mọi trường nhạy cảm phía server (như `encrypted_push_subs`) khỏi `safety_report`
+ * trước khi trả dữ liệu ra Client Component hoặc JSON API.
+ */
+export function sanitizeSafetyReportForClient<T>(safetyReport: T): T {
+  if (!safetyReport || typeof safetyReport !== "object") {
+    return safetyReport;
+  }
+  const root = safetyReport as Record<string, unknown>;
+  if (!root.prescription_meta || typeof root.prescription_meta !== "object") {
+    return safetyReport;
+  }
+  const meta = { ...(root.prescription_meta as Record<string, unknown>) };
+  if ("encrypted_push_subs" in meta) {
+    delete meta.encrypted_push_subs;
+    return {
+      ...root,
+      prescription_meta: meta,
+    } as T;
+  }
+  return safetyReport;
 }
 
 export function extractPrescriptionMeta(
@@ -106,19 +162,29 @@ export function extractPrescriptionMeta(
     home_vitals: Array.isArray(m.home_vitals)
       ? (m.home_vitals as HomeVital[])
       : undefined,
+    reminder_config:
+      m.reminder_config && typeof m.reminder_config === "object"
+        ? (m.reminder_config as ReminderConfigMeta)
+        : undefined,
+    updated_at: typeof m.updated_at === "string" ? m.updated_at : null,
   };
 }
 
 export function mergePrescriptionMeta(
   safetyReport: unknown,
-  patch: Partial<PrescriptionMeta>,
+  patch: Partial<PrescriptionMeta> & { encrypted_push_subs?: string | null },
 ): Record<string, unknown> {
   const base =
     safetyReport && typeof safetyReport === "object"
-      ? ({ ...(safetyReport as Record<string, unknown>) })
+      ? { ...(safetyReport as Record<string, unknown>) }
+      : {};
+  const existingRawMeta =
+    base.prescription_meta && typeof base.prescription_meta === "object"
+      ? ({ ...(base.prescription_meta as Record<string, unknown>) })
       : {};
   const current = extractPrescriptionMeta(base);
-  const merged: PrescriptionMeta = {
+  const merged: Record<string, unknown> = {
+    ...existingRawMeta,
     ...current,
     ...patch,
     dose_checkins: {
@@ -126,6 +192,9 @@ export function mergePrescriptionMeta(
       ...(patch.dose_checkins ?? {}),
     },
   };
+  if (patch.encrypted_push_subs === null) {
+    delete merged.encrypted_push_subs;
+  }
   return {
     ...base,
     prescription_meta: merged,

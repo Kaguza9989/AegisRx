@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertOctagon,
   Baby,
+  BookOpen,
   CheckCircle2,
   ExternalLink,
   FlaskConical,
@@ -15,6 +16,7 @@ import {
   Pill,
   Plus,
   Printer,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -152,6 +154,7 @@ interface PrescribeStationProps {
   todayStr: string;
   defaultValidUntilStr: string;
   initialPatientId?: string;
+  initialDrugCode?: string;
   currentYear: number;
 }
 
@@ -163,6 +166,7 @@ export function PrescribeStation({
   isClinicVerified,
   defaultValidUntilStr,
   initialPatientId,
+  initialDrugCode,
   currentYear,
 }: PrescribeStationProps) {
   const activeDoctors = useMemo(() => {
@@ -199,7 +203,16 @@ export function PrescribeStation({
   const [symptomNote, setSymptomNote] = useState("");
   const [validUntilDate, setValidUntilDate] = useState(defaultValidUntilStr);
   const [followUpDate, setFollowUpDate] = useState("");
-  const [drugPickerId, setDrugPickerId] = useState(catalogDrugs[0]?.id ?? "");
+  const [drugFilterQuery, setDrugFilterQuery] = useState("");
+  const [drugPickerId, setDrugPickerId] = useState(() => {
+    if (initialDrugCode) {
+      const match = catalogDrugs.find(
+        (d) => d.code.toUpperCase() === initialDrugCode.trim().toUpperCase(),
+      );
+      if (match) return match.id;
+    }
+    return catalogDrugs[0]?.id ?? "";
+  });
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [suggestingDraft, setSuggestingDraft] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
@@ -241,6 +254,27 @@ export function PrescribeStation({
     () => new Map(catalogDrugs.map((d) => [d.code, d])),
     [catalogDrugs],
   );
+  const filteredCatalogDrugs = useMemo(() => {
+    const normalize = (s: string) =>
+      s
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/đ/g, "d")
+        .replace(/Đ/g, "D")
+        .toLowerCase()
+        .trim();
+    const q = normalize(drugFilterQuery);
+    if (!q) return catalogDrugs;
+    return catalogDrugs.filter(
+      (d) =>
+        normalize(d.brand_name).includes(q) ||
+        normalize(d.code).includes(q) ||
+        d.ingredients.some(
+          (i) => normalize(i.name).includes(q) || normalize(i.code).includes(q),
+        ),
+    );
+  }, [catalogDrugs, drugFilterQuery]);
+  const selectedPickerDrug = drugById.get(drugPickerId) ?? null;
   const selectedPatient = useMemo(
     () => patientList.find((p) => p.id === selectedPatientId) ?? null,
     [patientList, selectedPatientId],
@@ -1218,11 +1252,22 @@ export function PrescribeStation({
                   2. Danh sách thuốc trong đơn
                 </h2>
               </div>
-              {lines.length > 0 ? (
-                <span className="text-xs font-medium text-ink-muted">
-                  {lines.length} thuốc · tự do chỉnh sửa bên dưới
-                </span>
-              ) : null}
+              <div className="flex items-center gap-3">
+                {lines.length > 0 ? (
+                  <span className="text-xs font-medium text-ink-muted">
+                    {lines.length} thuốc · tự do chỉnh sửa bên dưới
+                  </span>
+                ) : null}
+                <Link
+                  href="/dashboard/drugs"
+                  target="_blank"
+                  className="inline-flex items-center gap-1 rounded-md border border-border-accent bg-surface-highlight px-2.5 py-1 text-xs font-semibold text-primary-accessible hover:bg-accent"
+                >
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden />
+                  Tra cứu thuốc
+                  <ExternalLink className="h-3 w-3" aria-hidden />
+                </Link>
+              </div>
             </div>
 
             {aiDraftInfo ? (
@@ -1233,28 +1278,86 @@ export function PrescribeStation({
               />
             ) : null}
 
-            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-              <select
-                aria-label="Chọn thuốc thêm vào đơn"
-                value={drugPickerId}
-                onChange={(e) => setDrugPickerId(e.target.value)}
-                className="flex-1 rounded-md border border-border bg-bg px-3 py-2 text-sm text-ink"
-              >
-                {catalogDrugs.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.brand_name} — Còn hạn: {d.available_stock} {d.unit} (
-                    {formatVnd(d.unit_price)})
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => handleAddDrug()}
-                className="btn-primary shrink-0 text-sm"
-              >
-                <Plus className="h-4 w-4" aria-hidden />
-                Thêm thuốc
-              </button>
+            {/* Tìm nhanh thuốc theo tên hoặc hoạt chất */}
+            <div className="mt-4 space-y-2">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+                  aria-hidden
+                />
+                <input
+                  type="search"
+                  value={drugFilterQuery}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDrugFilterQuery(val);
+                    const norm = (s: string) =>
+                      s
+                        .normalize("NFD")
+                        .replace(/[\u0300-\u036f]/g, "")
+                        .replace(/đ/g, "d")
+                        .replace(/Đ/g, "D")
+                        .toLowerCase()
+                        .trim();
+                    const q = norm(val);
+                    if (q) {
+                      const first = catalogDrugs.find(
+                        (d) =>
+                          norm(d.brand_name).includes(q) ||
+                          norm(d.code).includes(q) ||
+                          d.ingredients.some(
+                            (i) =>
+                              norm(i.name).includes(q) ||
+                              norm(i.code).includes(q),
+                          ),
+                      );
+                      if (first) setDrugPickerId(first.id);
+                    }
+                  }}
+                  placeholder={`Tìm nhanh trong ${catalogDrugs.length} thuốc theo tên hoặc hoạt chất (VD: Paracetamol, Cefuroxime)...`}
+                  className="w-full rounded-md border border-border bg-bg-subtle py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted/70 focus:border-primary focus:bg-bg focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <select
+                  aria-label="Chọn thuốc thêm vào đơn"
+                  value={drugPickerId}
+                  onChange={(e) => setDrugPickerId(e.target.value)}
+                  className="flex-1 rounded-md border border-border bg-bg px-3 py-2 text-sm text-ink"
+                >
+                  {filteredCatalogDrugs.length === 0 ? (
+                    <option value="">Không có thuốc khớp từ khóa</option>
+                  ) : (
+                    filteredCatalogDrugs.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.brand_name} — Còn hạn: {d.available_stock} {d.unit} (
+                        {formatVnd(d.unit_price)})
+                      </option>
+                    ))
+                  )}
+                </select>
+                {selectedPickerDrug ? (
+                  <Link
+                    href={`/dashboard/drugs/${encodeURIComponent(selectedPickerDrug.code)}`}
+                    target="_blank"
+                    className="btn-outline shrink-0 px-3 py-2 text-xs"
+                    title="Mở chi tiết thuốc ở tab mới"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden />
+                    Chi tiết
+                  </Link>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => handleAddDrug()}
+                  disabled={!selectedPickerDrug}
+                  className="btn-primary shrink-0 text-sm"
+                >
+                  <Plus className="h-4 w-4" aria-hidden />
+                  Thêm thuốc
+                </button>
+              </div>
             </div>
 
             {lines.length === 0 ? (
@@ -1295,9 +1398,19 @@ export function PrescribeStation({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="text-sm font-bold text-ink">
-                            {drug.brand_name}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-bold text-ink">
+                              {drug.brand_name}
+                            </p>
+                            <Link
+                              href={`/dashboard/drugs/${encodeURIComponent(drug.code)}`}
+                              target="_blank"
+                              className="inline-flex items-center gap-1 rounded border border-border-accent bg-surface-highlight px-1.5 py-0.5 text-[11px] font-semibold text-primary-accessible hover:bg-accent"
+                            >
+                              <BookOpen className="h-3 w-3" aria-hidden />
+                              Chi tiết
+                            </Link>
+                          </div>
                           <p className="mt-0.5 text-xs text-ink-muted">
                             Hoạt chất:{" "}
                             {drug.ingredients.length > 0
@@ -1486,6 +1599,16 @@ export function PrescribeStation({
         issuingPassId={issuingPassId}
         onIssueDoctorPass={handleIssueDoctorPass}
         onCancelled={(updated, summary) => {
+          setRecentPrescriptions((prev) =>
+            prev.map((rx) =>
+              rx.id === updated.id
+                ? { ...rx, ...updated, reminder_granted: false }
+                : rx,
+            ),
+          );
+          setCancelBanner(summary);
+        }}
+        onUpdated={(updated, summary) => {
           setRecentPrescriptions((prev) =>
             prev.map((rx) =>
               rx.id === updated.id ? { ...rx, ...updated } : rx,

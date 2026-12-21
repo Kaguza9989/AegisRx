@@ -27,11 +27,20 @@ export type MealTiming = "BEFORE_MEAL" | "AFTER_MEAL" | "ANYTIME";
 export type InteractionSeverity = "SEVERE" | "MODERATE" | "MILD";
 export type PrescriptionStatus = "DRAFT" | "DISPENSED" | "CANCELLED";
 export type SafetyStatus = "SAFE" | "WARNING" | "CRITICAL_OVERRIDE";
+export type DrugReviewStatus = "VERIFIED" | "PENDING_REVIEW";
+export type NotificationChannel = "WEB_PUSH" | "ZALO";
+export type ReminderScheduleStatus = "ACTIVE" | "PAUSED" | "CANCELLED";
+export type DoseLogStatus = "TAKEN" | "MISSED";
+export type DoseLogSource = "PATIENT_WEB" | "PUSH_ACTION" | "AUTO_MISSED" | "CLINIC";
 
 export const MEAL_TIMINGS = ["BEFORE_MEAL", "AFTER_MEAL", "ANYTIME"] as const;
 export const INTERACTION_SEVERITIES = ["SEVERE", "MODERATE", "MILD"] as const;
 export const PRESCRIPTION_STATUSES = ["DRAFT", "DISPENSED", "CANCELLED"] as const;
 export const SAFETY_STATUSES = ["SAFE", "WARNING", "CRITICAL_OVERRIDE"] as const;
+export const DRUG_REVIEW_STATUSES = ["VERIFIED", "PENDING_REVIEW"] as const;
+export const NOTIFICATION_CHANNELS = ["WEB_PUSH", "ZALO"] as const;
+export const REMINDER_SCHEDULE_STATUSES = ["ACTIVE", "PAUSED", "CANCELLED"] as const;
+export const DOSE_LOG_STATUSES = ["TAKEN", "MISSED"] as const;
 
 // ---------- clinics ----------
 export interface Clinic {
@@ -213,4 +222,149 @@ export interface AtomicDeductBatchUnitArgs {
   p_batch_id: UUID;
   p_clinic_id: UUID;
   p_qty: number;
+}
+
+// ---------- Chuyên khảo thuốc mở rộng (Tra cứu v1) ----------
+export interface DrugMonographFields {
+  indications: string | null;
+  dosage_guide: string | null;
+  contraindications: string | null;
+  side_effects: string | null;
+  reference_source: string | null;
+  review_status: DrugReviewStatus;
+  reviewed_by: string | null;
+  reviewed_at: Timestamp | null;
+  review_note: string | null;
+}
+
+export interface EnrichedDrugIngredient {
+  ingredient_id: UUID;
+  code: string;
+  name: string;
+  amount_mg: number;
+  max_daily_mg: number | null;
+  max_daily_mg_per_kg: number | null;
+  category: string | null;
+  warning_note: string | null;
+}
+
+export interface EnrichedDrugInteraction {
+  id: UUID;
+  other_ingredient_id: UUID;
+  other_ingredient_code: string;
+  other_ingredient_name: string;
+  severity: InteractionSeverity;
+  min_separation_hours: number | null;
+  mechanism: string | null;
+  clinical_advice: string | null;
+  related_brand_names: string[];
+}
+
+export interface EnrichedDrugCatalogItem extends Drug, DrugMonographFields {
+  therapeutic_group: string;
+  ingredients: EnrichedDrugIngredient[];
+  interactions_count: number;
+  available_stock: number | null;
+}
+
+export interface DrugDetailPayload extends EnrichedDrugCatalogItem {
+  interactions: EnrichedDrugInteraction[];
+}
+
+// ---------- notification_consents ----------
+export interface NotificationConsent {
+  id: UUID;
+  prescription_id: UUID;
+  clinic_id: UUID;
+  patient_id: UUID;
+  channel: NotificationChannel;
+  is_granted: boolean;
+  timezone: string;
+  device_platform: string | null;
+  consented_at: Timestamp | null;
+  revoked_at: Timestamp | null;
+  updated_at: Timestamp;
+}
+
+// ---------- push_subscriptions (CHỈ dùng phía server) ----------
+export interface PushSubscriptionRow {
+  id: UUID;
+  consent_id: UUID | null;
+  prescription_id: UUID;
+  clinic_id: UUID;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  timezone: string;
+  user_agent: string | null;
+  is_active: boolean;
+  last_notified_at: Timestamp | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+// ---------- medication_reminder_schedules ----------
+export interface ReminderDrugSummary {
+  drug_id: UUID;
+  drug_code?: string;
+  brand_name: string;
+  dose_text: string;
+  meal_instruction: string;
+}
+
+export interface MedicationReminderSchedule {
+  id: UUID;
+  prescription_id: UUID;
+  clinic_id: UUID;
+  patient_id: UUID;
+  period: "MORNING" | "NOON" | "EVENING";
+  remind_time: string;
+  timezone: string;
+  start_date: DateString;
+  end_date: DateString;
+  drugs_summary: ReminderDrugSummary[];
+  status: ReminderScheduleStatus;
+  schedule_version: number;
+  last_sent_date: DateString | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+// ---------- prescription_dose_logs ----------
+export interface PrescriptionDoseLog {
+  id: UUID;
+  prescription_id: UUID;
+  share_token: string;
+  dose_date: DateString;
+  period: "MORNING" | "NOON" | "EVENING";
+  taken: boolean;
+  status: DoseLogStatus;
+  source: DoseLogSource;
+  note: string;
+  taken_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface AdherenceDayEntry {
+  date: DateString;
+  period: "MORNING" | "NOON" | "EVENING";
+  status: DoseLogStatus | "PENDING";
+  recorded_at: Timestamp | null;
+  note: string;
+  source?: DoseLogSource;
+}
+
+export interface PrescriptionAdherenceSummary {
+  prescription_id: UUID;
+  expected_slots: number;
+  taken_slots: number;
+  missed_slots: number;
+  pending_today_slots: number;
+  adherence_percent: number | null;
+  consent_granted: boolean;
+  schedule_status: "ACTIVE" | "PAUSED" | "CANCELLED" | "NONE";
+  timezone: string;
+  schedule_version: number;
+  active_periods: Array<"MORNING" | "NOON" | "EVENING">;
+  entries: AdherenceDayEntry[];
 }

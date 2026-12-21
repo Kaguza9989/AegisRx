@@ -15,7 +15,7 @@ import {
   normalizeVietnameseSearch,
 } from "@/lib/patient-dedup";
 import { appendAuditLog } from "@/lib/security/crypto";
-import { ensureDemoActivity } from "@/lib/demo-activity";
+import { ensureDemoActivity, ensureDemoHomeVitalsTable } from "@/lib/demo-activity";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { Clinic, DateString, Drug } from "@/lib/types";
@@ -108,9 +108,10 @@ async function ensureRichDemoPatientsAndLegal(
   userEmail: string,
 ): Promise<number> {
   if (richSeededClinics.has(clinic.id)) {
-    // Bệnh nhân & pháp lý đã kiểm tra; chỉ bảo đảm hoạt động 7 ngày nếu cần
+    // Bệnh nhân & pháp lý đã kiểm tra; chỉ bảo đảm hoạt động 7 ngày & chỉ số mẫu nếu cần
     try {
       await ensureDemoActivity(db, clinic, userEmail);
+      await ensureDemoHomeVitalsTable(db, clinic.id);
     } catch {
       // Bỏ qua lỗi nạp hoạt động mẫu
     }
@@ -281,6 +282,7 @@ async function runEnsureRichDemoPatientsAndLegal(
   // 3. Nạp hoạt động vận hành mẫu 7 ngày gần nhất (chỉ thêm mới, không đè dữ liệu thật)
   try {
     await ensureDemoActivity(db, clinic, userEmail);
+    await ensureDemoHomeVitalsTable(db, clinic.id);
   } catch {
     // Không làm hỏng luồng đăng nhập nếu bước nạp dữ liệu mẫu gặp sự cố
   }

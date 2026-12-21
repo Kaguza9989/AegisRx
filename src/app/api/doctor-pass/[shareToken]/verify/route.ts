@@ -30,7 +30,7 @@ export async function POST(
   const { shareToken } = await context.params;
   if (!shareToken || shareToken.length < 8) {
     return NextResponse.json(
-      { error: "Liên kết Doctor Pass không hợp lệ." },
+      { error: "Liên kết mã xem đơn tạm không hợp lệ." },
       { status: 400 },
     );
   }
@@ -73,7 +73,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "Đơn thuốc này chưa được cấp mã Doctor Pass hoặc mã đã bị thu hồi / tự hủy.",
+          "Đơn thuốc này chưa được cấp mã xem đơn tạm hoặc mã đã bị thu hồi / tự hủy.",
       },
       { status: 410 },
     );
@@ -88,7 +88,7 @@ export async function POST(
       .eq("id", row.id);
 
     return NextResponse.json(
-      { error: "Mã Doctor Pass đã hết hạn 15 phút và tự hủy để bảo mật." },
+      { error: "Mã xem đơn tạm đã hết hạn 15 phút và tự hủy để bảo mật." },
       { status: 410 },
     );
   }
@@ -131,7 +131,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Nhập sai mã PIN quá 5 lần. Mã Doctor Pass đã tự hủy ngay lập tức theo chính sách Zero-Trust.",
+            "Nhập sai mã PIN quá 5 lần. Mã xem đơn tạm đã tự hủy ngay lập tức để bảo mật.",
           remaining_attempts: 0,
           destroyed: true,
         },

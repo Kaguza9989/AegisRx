@@ -75,9 +75,17 @@ Engine thuần TypeScript, chạy phía server, **không dùng AI**, cùng đầ
 - Vai trò: diễn giải cảnh báo dễ hiểu, gợi ý lời dặn bệnh nhân, tóm tắt — **không** quyết định an toàn.
 - Đầu ra được kiểm định bằng **Zod**; lỗi/timeout/sai schema → **Fallback** văn bản tĩnh dựng từ dữ liệu engine xác định.
 
-### 3.9 Ngoài phạm vi
-- **KHÔNG** camera, **KHÔNG** video, không quét ảnh đơn thuốc.
-- Không dark theme. Không đa ngôn ngữ (chỉ tiếng Việt).
+### 3.9 Chốt phạm vi Bản 1 (Scope Lock — v1)
+**Trong phạm vi Bản 1:**
+1. **Tra cứu thuốc**: khoảng 68 thuốc phổ biến tại Việt Nam (tên, hoạt chất, liều dùng khuyến cáo, chống chỉ định, tương tác, tác dụng phụ, nguồn tham chiếu, trạng thái dược sĩ kiểm tra lại); ô tìm kiếm theo tên biệt dược hoặc hoạt chất; trang chi tiết thuốc; nút mở ngay từ màn hình Kê đơn & Sổ thuốc.
+2. **Nhắc uống thuốc & Theo dõi tuân thủ**: sự đồng ý nhận thông báo Web Push (hỗ trợ đa múi giờ IANA, hướng dẫn thêm vào màn hình chính trên iPhone/iPad iOS 16.4+), gửi nhắc đúng giờ, bấm **"Đã uống"** / ghi nhận **"Bỏ lỡ"**, tự động đổi/tắt lịch nhắc khi bác sĩ sửa hoặc hủy đơn, cô lập quyền xem đơn chặt chẽ, bác sĩ xem tỷ lệ tuân thủ & nhật ký từng cữ uống.
+3. **Kênh Zalo OA**: ghi chú lộ trình **Bản sau** (cần đăng ký tài khoản doanh nghiệp Zalo OA).
+
+**Ngoài phạm vi Bản 1 (để bản sau):**
+- Lịch sử nhiều đơn của người bệnh (cổng tài khoản bệnh nhân).
+- Hồ sơ gia đình.
+- Bài tự kiểm tra sức khỏe.
+- Dark theme. Đa ngôn ngữ (chỉ tiếng Việt).
 
 ## 4. Yêu cầu phi chức năng
 - **Bảo mật**: RLS theo `clinic_id` trên mọi bảng; service role chỉ dùng trong `server-only`; không lộ hash ra client.

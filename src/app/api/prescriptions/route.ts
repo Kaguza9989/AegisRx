@@ -6,7 +6,12 @@ import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
 import { generatePatientCounselingNote } from "@/lib/clinical/counseling-ai";
 import { evaluatePrescriptionSafety } from "@/lib/clinical/safety-engine";
 import { getClinicSessionContext, getVietnamTodayInfo } from "@/lib/db-server";
-import { addDaysIso, mergePrescriptionMeta } from "@/lib/prescription-meta";
+import {
+  addDaysIso,
+  mergePrescriptionMeta,
+  sanitizeSafetyReportForClient,
+} from "@/lib/prescription-meta";
+import { syncReminderSchedulesForPrescription } from "@/lib/reminders/schedule-store";
 import { isMissingSchemaError } from "@/lib/schema-compat";
 import { appendAuditLog } from "@/lib/security/crypto";
 import {
@@ -346,6 +351,16 @@ export async function POST(request: Request) {
     );
   }
 
+  // Khởi tạo lịch nhắc uống thuốc đồng bộ với đơn vừa kê
+  try {
+    await syncReminderSchedulesForPrescription(ctx.db, createdPresc.id, {
+      bumpVersion: false,
+      preserveConsent: false,
+    });
+  } catch {
+    // Không chặn luồng xuất đơn
+  }
+
   // Đọc lại đơn đã cập nhật trạng thái DISPENSED
   const { data: dispensedPresc } = await ctx.db
     .from("prescriptions")
@@ -416,10 +431,20 @@ export async function POST(request: Request) {
 
   return NextResponse.json(
     {
-      prescription: dispensedPresc ?? {
-        ...createdPresc,
-        status: "DISPENSED",
-      },
+      prescription: dispensedPresc
+        ? {
+            ...dispensedPresc,
+            safety_report: sanitizeSafetyReportForClient(
+              dispensedPresc.safety_report,
+            ),
+          }
+        : {
+            ...createdPresc,
+            status: "DISPENSED",
+            safety_report: sanitizeSafetyReportForClient(
+              createdPresc.safety_report,
+            ),
+          },
       allocations:
         (rpcData as { allocations?: unknown[] } | null)?.allocations ?? [],
       counseling_source: counseling.source,

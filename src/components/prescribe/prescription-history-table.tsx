@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
+  Activity,
   AlertCircle,
   Ban,
+  Bell,
   ExternalLink,
   KeyRound,
   Loader2,
+  Pencil,
   Printer,
   X,
 } from "lucide-react";
@@ -16,8 +19,15 @@ import { formatDateTimeVi, formatVnd } from "@/lib/format-vi";
 import { extractPrescriptionMeta } from "@/lib/prescription-meta";
 import type { Prescription } from "@/lib/types";
 
+import { AdherenceDetailModal } from "./adherence-detail-modal";
+import { EditPrescriptionModal } from "./edit-prescription-modal";
+
 export interface RecentPrescriptionView extends Prescription {
   patient_name: string;
+  adherence_percent?: number | null;
+  taken_slots?: number;
+  missed_slots?: number;
+  reminder_granted?: boolean;
 }
 
 interface PrescriptionHistoryTableProps {
@@ -28,6 +38,7 @@ interface PrescriptionHistoryTableProps {
     updated: Prescription,
     restoredSummary: string,
   ) => void;
+  onUpdated?: (updated: Prescription, summary: string) => void;
 }
 
 export function PrescriptionHistoryTable({
@@ -35,8 +46,13 @@ export function PrescriptionHistoryTable({
   issuingPassId,
   onIssueDoctorPass,
   onCancelled,
+  onUpdated,
 }: PrescriptionHistoryTableProps) {
   const [cancelTarget, setCancelTarget] =
+    useState<RecentPrescriptionView | null>(null);
+  const [editTarget, setEditTarget] =
+    useState<RecentPrescriptionView | null>(null);
+  const [adherenceTarget, setAdherenceTarget] =
     useState<RecentPrescriptionView | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
@@ -114,6 +130,7 @@ export function PrescriptionHistoryTable({
                 <th className="px-4 py-3">Mã đơn</th>
                 <th className="px-4 py-3">Bệnh nhân &amp; Bác sĩ</th>
                 <th className="px-4 py-3">Trạng thái</th>
+                <th className="px-4 py-3">Tuân thủ &amp; Nhắc giờ</th>
                 <th className="px-4 py-3">Tổng tiền</th>
                 <th className="px-4 py-3">Thời điểm</th>
                 <th className="px-4 py-3 text-right">Thao tác</th>
@@ -173,6 +190,57 @@ export function PrescriptionHistoryTable({
                         )}
                       </div>
                     </td>
+                    <td className="px-4 py-3">
+                      {isCancelled ? (
+                        <span className="text-xs font-medium text-ink-muted">
+                          Đã tắt nhắc giờ
+                        </span>
+                      ) : (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`badge ${
+                                rx.adherence_percent === null ||
+                                rx.adherence_percent === undefined
+                                  ? "badge-mild"
+                                  : rx.adherence_percent >= 85
+                                    ? "badge-safe"
+                                    : rx.adherence_percent >= 60
+                                      ? "badge-warning"
+                                      : "badge-critical"
+                              }`}
+                            >
+                              {rx.adherence_percent === null ||
+                              rx.adherence_percent === undefined
+                                ? "Chưa có cữ"
+                                : `${rx.adherence_percent}%`}
+                            </span>
+                            {rx.reminder_granted || meta.reminder_config?.is_granted ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-safe-fg"
+                                title="Người bệnh đã bật thông báo đẩy Web Push"
+                              >
+                                <Bell className="h-3 w-3" aria-hidden />
+                                Bật nhắc
+                              </span>
+                            ) : null}
+                          </div>
+                          {(rx.taken_slots ?? 0) > 0 || (rx.missed_slots ?? 0) > 0 ? (
+                            <p className="text-[11px] text-ink-muted">
+                              Uống {rx.taken_slots ?? 0} · Bỏ lỡ {rx.missed_slots ?? 0}
+                            </p>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => setAdherenceTarget(rx)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary-accessible hover:underline"
+                          >
+                            <Activity className="h-3 w-3" aria-hidden />
+                            Xem chi tiết
+                          </button>
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-ink">
                       {formatVnd(rx.total_amount)}
                     </td>
@@ -204,6 +272,15 @@ export function PrescriptionHistoryTable({
 
                         {!isCancelled ? (
                           <>
+                            <button
+                              type="button"
+                              onClick={() => setEditTarget(rx)}
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-bg px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-border-accent hover:bg-surface-highlight hover:text-primary"
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden />
+                              Sửa đơn
+                            </button>
+
                             <button
                               type="button"
                               disabled={issuingPassId === rx.id}
@@ -328,6 +405,26 @@ export function PrescriptionHistoryTable({
             </div>
           </div>
         </div>
+      ) : null}
+      {adherenceTarget ? (
+        <AdherenceDetailModal
+          prescriptionId={adherenceTarget.id}
+          prescriptionCode={adherenceTarget.code}
+          patientName={adherenceTarget.patient_name}
+          onClose={() => setAdherenceTarget(null)}
+        />
+      ) : null}
+
+      {editTarget ? (
+        <EditPrescriptionModal
+          prescriptionId={editTarget.id}
+          prescriptionCode={editTarget.code}
+          onClose={() => setEditTarget(null)}
+          onSaved={(updated, message) => {
+            onUpdated?.(updated, message);
+            setEditTarget(null);
+          }}
+        />
       ) : null}
     </div>
   );

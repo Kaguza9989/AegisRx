@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
   Boxes,
   CheckCircle2,
@@ -10,33 +11,37 @@ import {
   UserCheck,
 } from "lucide-react";
 
+import { FaqSection } from "@/components/landing/faq-section";
+import { LandingHeader } from "@/components/landing/landing-header";
+import { ProductShowcase } from "@/components/landing/product-showcase";
+
 const WORKFLOW_STEPS = [
   {
     step: "01",
     title: "Chọn bệnh nhân & kê đơn",
     description:
-      "Mở hồ sơ sẵn có của người bệnh (tuổi, cân nặng, dị ứng) rồi thêm từng thuốc và liều dùng hàng ngày.",
+      "Mở hồ sơ bệnh nhân kèm cân nặng, dị ứng và tình trạng đặc biệt rồi chọn thuốc cùng liều dùng hàng ngày.",
     icon: UserCheck,
   },
   {
     step: "02",
-    title: "Tự động kiểm tra dị ứng & trùng thuốc",
+    title: "Kiểm tra dị ứng & trùng thuốc",
     description:
-      "Rà soát ngay hoạt chất dị ứng, thuốc kỵ nhau, cộng dồn liều trùng giữa nhiều loại thuốc và cảnh báo vượt ngưỡng.",
+      "Rà soát ngay hoạt chất dị ứng, thuốc kỵ nhau, cộng dồn liều giữa nhiều biệt dược và cảnh báo quá ngưỡng.",
     icon: ShieldAlert,
   },
   {
     step: "03",
-    title: "Tự xuất lô sắp hết hạn trước",
+    title: "Xuất lô sắp hết hạn trước",
     description:
-      "Ưu tiên lấy lô thuốc còn hạn gần nhất, khóa chặt lô đã hết hạn để tránh xuất nhầm và không bao giờ âm kho.",
+      "Ưu tiên lấy lô thuốc còn hạn gần nhất, khóa chặt lô đã hết hạn để tránh xuất nhầm và không âm kho.",
     icon: Boxes,
   },
   {
     step: "04",
-    title: "Gửi sổ thuốc về điện thoại người bệnh",
+    title: "Gửi sổ thuốc cho người bệnh",
     description:
-      "Bệnh nhân mở đường dẫn trên điện thoại để xem giờ uống, mã thanh toán ngân hàng và mã xem đơn tạm 15 phút khi tái khám.",
+      "Gửi đường dẫn mở trên điện thoại với lịch Sáng–Trưa–Tối dễ đọc, chữ to và mã xem đơn tạm 15 phút.",
     icon: Smartphone,
   },
 ] as const;
@@ -44,213 +49,233 @@ const WORKFLOW_STEPS = [
 export default function HomePage() {
   return (
     <div className="flex min-h-screen flex-col text-ink">
-      {/* Thanh đầu trang kính mờ */}
-      <header className="sticky top-0 z-30 border-b border-border/80 bg-white/75 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-md border border-border-accent bg-surface-highlight text-primary">
-              <ShieldCheck className="h-5 w-5" aria-hidden />
-            </div>
-            <div className="leading-tight">
-              <span className="text-base font-bold tracking-tight text-ink">
-                AegisRx
-              </span>
-              <span className="ml-2 hidden text-xs font-medium text-ink-muted sm:inline">
-                Quản lý đơn thuốc an toàn
-              </span>
-            </div>
-          </Link>
+      <LandingHeader />
 
-          <nav className="hidden items-center gap-6 text-sm font-medium text-ink-muted md:flex">
-            <a href="#quy-trinh" className="hover:text-ink">
-              Quy trình 4 bước
-            </a>
-            <a href="#loi-ich" className="hover:text-ink">
-              Lợi ích thực tế
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2">
-            <Link
-              href="/login"
-              className="rounded-md border border-border bg-bg px-3.5 py-2 text-sm font-semibold text-ink transition-colors hover:bg-bg-subtle"
-            >
-              Đăng nhập
-            </Link>
-            <Link href="/register" className="btn-primary px-4 py-2 text-sm">
-              Bắt đầu dùng
-              <ArrowRight className="h-4 w-4" aria-hidden />
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {/* Khối mở đầu chia ô lưới */}
-      <section className="border-b border-border/80">
-        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:py-16">
-          <div className="glass-panel grid gap-px overflow-hidden bg-border lg:grid-cols-12">
-            {/* Ô nội dung chính */}
-            <div className="bg-bg p-8 sm:p-10 lg:col-span-7">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border-accent bg-surface-highlight px-3 py-1 text-xs font-semibold text-primary">
-                <ClipboardCheck className="h-3.5 w-3.5" aria-hidden />
-                Dành cho phòng khám &amp; nhà thuốc nhỏ
+      {/* Khối mở đầu (Hero) */}
+      <section className="border-b border-border py-10 sm:py-14 lg:py-16">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-10">
+            {/* Cột trái: Tiêu đề gọn 2-3 dòng + lợi ích cụ thể + 1 CTA chính & 1 CTA outline */}
+            <div className="space-y-5 lg:col-span-7">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border-accent bg-surface-highlight px-3 py-1 text-xs font-semibold text-primary-accessible">
+                <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>Dành cho phòng khám &amp; nhà thuốc nhỏ</span>
               </span>
 
-              <h1 className="mt-5 text-3xl font-bold leading-tight tracking-tight text-ink sm:text-4xl">
-                Phần mềm hỗ trợ kê đơn an toàn &amp; quản lý kho cho phòng
-                khám/nhà thuốc nhỏ, kèm sổ thuốc cho người bệnh
+              <h1 className="text-3xl font-bold leading-[1.2] tracking-tight text-ink sm:text-4xl lg:text-[2.5rem]">
+                Kê đơn an toàn &amp; quản lý kho thuốc{" "}
+                <span className="text-primary-accessible">
+                  gọn nhẹ cho phòng khám
+                </span>
               </h1>
 
-              <p className="mt-4 max-w-xl text-base leading-7 text-ink-muted">
-                Hạn chế nhầm lẫn dị ứng, tránh kê trùng thành phần thuốc, ưu
-                tiên xuất lô sắp hết hạn trước và giúp người bệnh uống thuốc
-                đúng giờ ngay trên điện thoại.
+              <p className="max-w-xl text-base leading-7 text-ink-muted">
+                Chặn kịp thời đơn trùng hoạt chất hoặc dị ứng thuốc, tự động ưu
+                tiên xuất lô sắp hết hạn trước và gửi sổ thuốc nhắc giờ uống về
+                điện thoại người bệnh.
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
                   href="/register"
-                  className="btn-primary px-6 py-3 text-sm sm:text-base"
+                  className="btn-primary min-h-[46px] px-6 text-sm sm:text-base"
                 >
-                  Tạo tài khoản miễn phí
-                  <ArrowRight className="h-4 w-4" aria-hidden />
+                  <span>Tạo tài khoản miễn phí</span>
+                  <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
                 </Link>
+
                 <Link
                   href="/login"
-                  className="inline-flex items-center justify-center rounded-md border border-border bg-bg px-6 py-3 text-sm font-semibold text-ink transition-colors hover:bg-bg-subtle sm:text-base"
+                  className="btn-outline min-h-[46px] px-6 text-sm sm:text-base"
                 >
-                  Đăng nhập phòng khám
+                  <span>Đăng nhập phòng khám</span>
                 </Link>
               </div>
             </div>
 
-            {/* Ô minh họa trực quan bằng lưới ô mảnh */}
-            <div className="flex flex-col bg-bg-subtle lg:col-span-5">
-              <div className="border-b border-border bg-surface-highlight px-6 py-4">
-                <p className="text-xs font-semibold text-primary">
-                  Tình huống kiểm tra thực tế
-                </p>
-                <p className="mt-1 text-sm font-bold text-ink">
-                  Tránh nhầm thuốc trước khi giao cho người bệnh
-                </p>
-              </div>
-
-              <div className="grid flex-1 grid-cols-1 gap-px bg-border">
-                <div className="flex items-start justify-between gap-3 bg-bg px-6 py-4">
-                  <div>
-                    <p className="text-xs font-medium text-ink-muted">
-                      Cảnh báo dị ứng &amp; quá liều
-                    </p>
-                    <p className="mt-1 text-sm font-semibold text-ink">
-                      Bệnh nhân dị ứng Amoxicillin
-                    </p>
-                  </div>
-                  <span className="badge badge-critical">Đã chặn</span>
+            {/* Cột phải: Mockup gọn bảng kiểm tra tình huống thực tế (căn hàng chuẩn) */}
+            <div className="lg:col-span-5">
+              <div className="card overflow-hidden border-border-strong bg-white">
+                <div className="border-b border-border bg-surface-highlight px-5 py-3.5">
+                  <p className="text-xs font-bold uppercase tracking-wide text-primary-accessible">
+                    Tình huống kiểm tra thực tế
+                  </p>
+                  <p className="mt-0.5 text-sm font-bold text-ink">
+                    Kiểm duyệt tự động trước khi xuất thuốc
+                  </p>
                 </div>
 
-                <div className="flex items-start justify-between gap-3 bg-bg px-6 py-4">
-                  <div>
-                    <p className="text-xs font-medium text-ink-muted">
-                      Kiểm tra thuốc kỵ nhau
+                <ul className="divide-y divide-border">
+                  <li className="px-5 py-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-bold text-ink">
+                        Dị ứng &amp; quá liều hoạt chất
+                      </span>
+                      <span className="badge badge-critical shrink-0">
+                        <ShieldAlert className="h-3.5 w-3.5" aria-hidden />
+                        <span>Đã chặn</span>
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      Phát hiện bệnh nhân dị ứng Amoxicillin — khóa nút xuất đơn
+                      cho tới khi đổi thuốc hoặc nhập lý do chuyên môn.
                     </p>
-                    <p className="mt-1 text-sm font-semibold text-ink">
-                      Tự xếp giờ uống cách nhau 4 tiếng
-                    </p>
-                  </div>
-                  <span className="badge badge-warning">Cần lưu ý</span>
-                </div>
+                  </li>
 
-                <div className="flex items-start justify-between gap-3 bg-bg px-6 py-4">
-                  <div>
-                    <p className="text-xs font-medium text-ink-muted">
-                      Ưu tiên lô sắp hết hạn
+                  <li className="px-5 py-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-bold text-ink">
+                        Thuốc kỵ nhau khi uống chung
+                      </span>
+                      <span className="badge badge-warning shrink-0">
+                        <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                        <span>Cần lưu ý</span>
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      Tự động tách khung giờ uống cách nhau ít nhất 4 tiếng vào
+                      lịch Sáng – Trưa – Tối cho người bệnh.
                     </p>
-                    <p className="mt-1 text-sm font-semibold text-ink">
-                      Tự bỏ qua lô quá hạn, xuất lô còn hạn gần nhất
+                  </li>
+
+                  <li className="px-5 py-3.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-bold text-ink">
+                        Ưu tiên lô sắp hết hạn
+                      </span>
+                      <span className="badge badge-safe shrink-0">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+                        <span>An toàn</span>
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      Tự bỏ qua lô quá hạn sử dụng và trừ kho từ lô còn hạn gần
+                      nhất.
                     </p>
-                  </div>
-                  <span className="badge badge-safe">An toàn</span>
-                </div>
+                  </li>
+                </ul>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 4 bước quy trình nối tiếp */}
-      <section id="quy-trinh" className="border-b border-border/80 bg-white/45 py-14 sm:py-16">
+      {/* Quy trình 4 bước có số bước rõ ràng & đường/mũi tên nối */}
+      <section
+        id="quy-trinh"
+        className="scroll-mt-20 border-b border-border bg-white/55 py-14 sm:py-16"
+      >
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+            <p className="text-xs font-bold uppercase tracking-wider text-primary-accessible">
               Quy trình 4 bước rõ ràng
             </p>
             <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
-              Gọn nhẹ từ lúc kê đơn đến khi gửi sổ thuốc cho người bệnh
+              Gọn nhẹ từ lúc kê đơn đến khi người bệnh uống đúng giờ
             </h2>
           </div>
 
-          <div className="glass-panel mt-8 grid gap-px overflow-hidden bg-border sm:grid-cols-2 lg:grid-cols-4">
-            {WORKFLOW_STEPS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <article
-                  key={item.step}
-                  className="flex flex-col justify-between bg-bg p-6"
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-md border border-border-accent bg-surface-highlight text-primary">
-                        <Icon className="h-5 w-5" aria-hidden />
+          <div className="relative mt-9">
+            {/* Đường nối ngang trên desktop giữa 4 bước */}
+            <div
+              className="pointer-events-none absolute left-[12%] right-[12%] top-7 hidden h-0.5 bg-border-accent lg:block"
+              aria-hidden
+            />
+
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {WORKFLOW_STEPS.map((item, idx) => {
+                const Icon = item.icon;
+                const isLast = idx === WORKFLOW_STEPS.length - 1;
+                return (
+                  <article
+                    key={item.step}
+                    className="card relative flex flex-col justify-between p-5"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex min-h-[28px] items-center gap-1.5 rounded-full bg-primary-accessible px-3 py-1 font-mono text-xs font-bold text-white">
+                          Bước {item.step}
+                        </span>
+                        <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-border-accent bg-surface-highlight text-primary-accessible">
+                          <Icon className="h-5 w-5" aria-hidden />
+                        </span>
                       </div>
-                      <span className="stat-num font-mono text-2xl font-bold text-primary/35">
-                        {item.step}
-                      </span>
+
+                      <h3 className="mt-4 text-base font-bold text-ink">
+                        {item.title}
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 text-ink-muted">
+                        {item.description}
+                      </p>
                     </div>
 
-                    <h3 className="mt-5 text-base font-bold text-ink">
-                      {item.title}
-                    </h3>
-                    <p className="mt-2 text-sm leading-6 text-ink-muted">
-                      {item.description}
-                    </p>
-                  </div>
-
-                  <div className="mt-5 flex items-center gap-1.5 border-t border-border pt-3 text-xs font-medium text-ink-muted">
-                    <CheckCircle2
-                      className="h-3.5 w-3.5 text-safe-fg"
-                      aria-hidden
-                    />
-                    <span>Bước {Number(item.step)}/4</span>
-                  </div>
-                </article>
-              );
-            })}
+                    {!isLast ? (
+                      <div
+                        className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-primary-accessible lg:justify-end"
+                        aria-hidden
+                      >
+                        <span>Tiếp theo</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </div>
+                    ) : (
+                      <div className="mt-4 flex items-center gap-1.5 text-xs font-semibold text-safe-fg">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+                        <span>Hoàn tất quy trình</span>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Lợi ích thực tế chia 3 ô */}
-      <section id="loi-ich" className="py-14 sm:py-16">
+      {/* Khối ảnh chụp sản phẩm tương tác */}
+      <section
+        id="man-hinh-san-pham"
+        className="scroll-mt-20 border-b border-border py-14 sm:py-16"
+      >
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="glass-panel grid gap-px overflow-hidden bg-border md:grid-cols-3">
-            <div className="bg-bg p-6">
-              <p className="text-xs font-semibold text-primary">
+          <div className="mb-7 max-w-2xl">
+            <p className="text-xs font-bold uppercase tracking-wider text-primary-accessible">
+              Ảnh chụp sản phẩm thực tế
+            </p>
+            <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+              Giao diện rõ ràng cho bác sĩ tại quầy và người bệnh ở nhà
+            </h2>
+          </div>
+
+          <ProductShowcase />
+        </div>
+      </section>
+
+      {/* Lợi ích thực tế */}
+      <section
+        id="loi-ich"
+        className="scroll-mt-20 border-b border-border bg-white/55 py-14 sm:py-16"
+      >
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="grid gap-5 md:grid-cols-3">
+            <div className="card p-6">
+              <p className="text-xs font-bold uppercase tracking-wide text-primary-accessible">
                 Rõ ràng &amp; dễ đọc
               </p>
-              <h3 className="mt-2 text-base font-bold text-ink">
+              <h3 className="mt-2 text-lg font-bold text-ink">
                 100% tiếng Việt đời thường
               </h3>
               <p className="mt-2 text-sm leading-6 text-ink-muted">
-                Không dùng thuật ngữ khó hiểu. Bác sĩ, dược sĩ và người bệnh
-                đều nhìn nhanh biết ngay thuốc nào an toàn, thuốc nào cần lưu ý.
+                Không dùng thuật ngữ khó hiểu. Bác sĩ, dược sĩ và người bệnh lớn
+                tuổi đều nhìn nhanh biết ngay thuốc nào an toàn, thuốc nào cần
+                lưu ý.
               </p>
             </div>
 
-            <div className="bg-bg p-6">
-              <p className="text-xs font-semibold text-primary">
+            <div className="card p-6">
+              <p className="text-xs font-bold uppercase tracking-wide text-primary-accessible">
                 Lưu gọn trên điện thoại
               </p>
-              <h3 className="mt-2 text-base font-bold text-ink">
+              <h3 className="mt-2 text-lg font-bold text-ink">
                 Dùng như ứng dụng thật
               </h3>
               <p className="mt-2 text-sm leading-6 text-ink-muted">
@@ -259,56 +284,89 @@ export default function HomePage() {
               </p>
             </div>
 
-            <div className="bg-surface-highlight p-6">
-              <p className="text-xs font-semibold text-primary">
+            <div className="card border-border-accent bg-surface-highlight p-6">
+              <p className="text-xs font-bold uppercase tracking-wide text-primary-accessible">
                 Có sẵn dữ liệu mẫu
               </p>
-              <h3 className="mt-2 text-base font-bold text-ink">
+              <h3 className="mt-2 text-lg font-bold text-ink">
                 Dùng thử ngay sau khi đăng ký
               </h3>
               <p className="mt-2 text-sm leading-6 text-ink-muted">
-                Tự động tạo sẵn hồ sơ bệnh nhân mẫu (có ca dị ứng thuốc) và các
-                lô thuốc sắp hết hạn, quá hạn để bạn trải nghiệm ngay.
+                Tự động tạo sẵn hồ sơ bệnh nhân mẫu (có ca dị ứng thuốc, thai
+                kỳ, trẻ nhỏ) và các lô thuốc sắp hết hạn, quá hạn để trải nghiệm
+                ngay.
               </p>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div className="mt-10 flex flex-col items-start justify-between gap-5 rounded-lg border border-border-accent bg-surface-highlight p-7 sm:flex-row sm:items-center">
+      {/* Hỏi đáp ngắn (FAQ) */}
+      <section id="hoi-dap" className="scroll-mt-20 py-14 sm:py-16">
+        <div className="mx-auto max-w-4xl px-4 sm:px-6">
+          <div className="mb-7 text-center">
+            <p className="text-xs font-bold uppercase tracking-wider text-primary-accessible">
+              Câu hỏi thường gặp
+            </p>
+            <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+              Giải đáp nhanh trước khi bắt đầu
+            </h2>
+          </div>
+
+          <FaqSection />
+
+          <div className="mt-10 flex flex-col items-start justify-between gap-5 rounded-2xl border border-border-accent bg-surface-highlight p-6 sm:flex-row sm:items-center sm:p-7">
             <div>
-              <h2 className="text-xl font-bold text-ink">
+              <h3 className="text-xl font-bold text-ink">
                 Bắt đầu sử dụng AegisRx cho phòng khám của bạn
-              </h2>
+              </h3>
               <p className="mt-1 text-sm text-ink-muted">
-                Đăng nhập để xem bảng tổng quan cảnh báo, kho thuốc và kê đơn
-                an toàn ngay hôm nay.
+                Đăng nhập để xem bảng tổng quan cảnh báo, kho thuốc và kê đơn an
+                toàn ngay hôm nay.
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2.5">
-              <Link
-                href="/login"
-                className="rounded-md border border-border bg-bg px-5 py-2.5 text-sm font-semibold text-ink hover:bg-bg-subtle"
-              >
+              <Link href="/login" className="btn-outline min-h-[44px] text-sm">
                 Đăng nhập
               </Link>
-              <Link
-                href="/register"
-                className="btn-primary px-5 py-2.5 text-sm"
-              >
-                Tạo tài khoản
-                <ArrowRight className="h-4 w-4" aria-hidden />
+              <Link href="/register" className="btn-primary min-h-[44px] text-sm">
+                <span>Tạo tài khoản</span>
+                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
               </Link>
             </div>
           </div>
         </div>
       </section>
 
-      <footer className="mt-auto border-t border-border/80 bg-white/70 py-6 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 px-4 text-xs text-ink-muted sm:flex-row sm:items-center sm:px-6">
-          <div className="flex items-center gap-2 font-semibold text-ink">
-            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />
-            <span>AegisRx - Quản lý đơn thuốc an toàn</span>
+      <footer className="mt-auto border-t border-border bg-white py-8">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 text-xs text-ink-muted sm:flex-row sm:items-center sm:px-6">
+          <div className="flex items-center gap-2 font-bold text-ink">
+            <ShieldCheck
+              className="h-4 w-4 text-primary-accessible"
+              aria-hidden
+            />
+            <span>AegisRx — Phần mềm kê đơn an toàn &amp; kho thuốc</span>
           </div>
-          <p>Hỗ trợ kê đơn an toàn &amp; quản lý kho cho phòng khám, nhà thuốc nhỏ</p>
+          <nav aria-label="Liên kết chân trang" className="flex flex-wrap gap-4">
+            <a href="#quy-trinh" className="hover:text-primary-accessible">
+              Quy trình
+            </a>
+            <a
+              href="#man-hinh-san-pham"
+              className="hover:text-primary-accessible"
+            >
+              Sản phẩm
+            </a>
+            <a href="#hoi-dap" className="hover:text-primary-accessible">
+              Hỏi đáp
+            </a>
+            <Link href="/login" className="hover:text-primary-accessible">
+              Đăng nhập
+            </Link>
+            <Link href="/register" className="hover:text-primary-accessible">
+              Đăng ký
+            </Link>
+          </nav>
         </div>
       </footer>
     </div>

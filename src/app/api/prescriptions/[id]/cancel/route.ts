@@ -4,8 +4,10 @@ import { z } from "zod";
 import { getClinicSessionContext } from "@/lib/db-server";
 import {
   mergePrescriptionMeta,
+  sanitizeSafetyReportForClient,
   type RestoredBatchRecord,
 } from "@/lib/prescription-meta";
+import { cancelReminderSchedulesForPrescription } from "@/lib/reminders/schedule-store";
 import { isMissingSchemaError } from "@/lib/schema-compat";
 import { appendAuditLog } from "@/lib/security/crypto";
 import {
@@ -89,6 +91,92 @@ export async function POST(
     return NextResponse.json(
       { error: "Đơn thuốc này đã được hủy trước đó." },
       { status: 409 },
+    );
+  }
+
+  // Ưu tiên gọi RPC PostgreSQL nguyên tử (khóa hàng FOR UPDATE, hoàn kho + hủy đơn trong 1 giao dịch)
+  const { data: rpcCancelData, error: rpcCancelError } = await ctx.db.rpc(
+    "cancel_prescription_restore_stock",
+    {
+      p_prescription_id: prescription.id,
+      p_clinic_id: ctx.clinic.id,
+      p_cancel_reason: parsed.data.cancel_reason,
+      p_cancelled_by: ctx.userEmail,
+    },
+  );
+
+  if (!rpcCancelError && rpcCancelData && typeof rpcCancelData === "object") {
+    const rpcObj = rpcCancelData as {
+      cancelled_at?: string;
+      restored_batches?: RestoredBatchRecord[];
+    };
+    const restoredFromRpc = Array.isArray(rpcObj.restored_batches)
+      ? rpcObj.restored_batches
+      : [];
+    const cancelledAtRpc = rpcObj.cancelled_at ?? new Date().toISOString();
+
+    // Tự động hủy toàn bộ lịch nhắc & vô hiệu hóa Web Push cho đơn đã hủy
+    try {
+      await cancelReminderSchedulesForPrescription(ctx.db, prescription.id);
+    } catch {
+      // Không chặn kết quả hủy đơn
+    }
+
+    const { data: updatedFromRpc } = await ctx.db
+      .from("prescriptions")
+      .select(PRESCRIPTION_PUBLIC_COLUMNS)
+      .eq("id", prescription.id)
+      .eq("clinic_id", ctx.clinic.id)
+      .single<Prescription>();
+
+    try {
+      await appendAuditLog(
+        ctx.clinic.id,
+        ctx.userEmail,
+        "PRESCRIPTION_CANCELLED",
+        "prescriptions",
+        prescription.id,
+        {
+          code: prescription.code,
+          cancel_reason: parsed.data.cancel_reason,
+          cancelled_at: cancelledAtRpc,
+          restored_batches: restoredFromRpc as unknown as Json,
+        },
+      );
+    } catch {
+      // Bỏ qua nếu không ghi được lịch sử
+    }
+
+    return NextResponse.json({
+      prescription: updatedFromRpc
+        ? {
+            ...updatedFromRpc,
+            safety_report: sanitizeSafetyReportForClient(
+              updatedFromRpc.safety_report,
+            ),
+          }
+        : ({
+            ...prescription,
+            status: "CANCELLED",
+            safety_report: sanitizeSafetyReportForClient(
+              prescription.safety_report,
+            ),
+          } as Prescription),
+      restored_batches: restoredFromRpc,
+    });
+  }
+
+  if (rpcCancelError && !isMissingSchemaError(rpcCancelError)) {
+    const rawMsg = rpcCancelError.message ?? "";
+    if (rawMsg.includes("ALREADY_CANCELLED")) {
+      return NextResponse.json(
+        { error: "Đơn thuốc này đã được hủy trước đó." },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json(
+      { error: `Không thể hủy đơn thuốc: ${rawMsg}` },
+      { status: 500 },
     );
   }
 
@@ -214,8 +302,20 @@ export async function POST(
     // Bỏ qua nếu không ghi được lịch sử
   }
 
+  // Tự động hủy toàn bộ lịch nhắc & vô hiệu hóa Web Push (luồng dự phòng)
+  try {
+    await cancelReminderSchedulesForPrescription(ctx.db, prescription.id);
+  } catch {
+    // ignore
+  }
+
   return NextResponse.json({
-    prescription: updatedPrescription,
+    prescription: {
+      ...updatedPrescription,
+      safety_report: sanitizeSafetyReportForClient(
+        updatedPrescription.safety_report,
+      ),
+    },
     restored_batches: restoredBatches,
   });
 }

@@ -280,6 +280,7 @@ const COUNSELING_DEFAULT =
   "Uống thuốc đúng giờ theo lịch trong sổ thuốc và uống đủ nước. Liên hệ ngay phòng khám nếu xuất hiện nổi mẩn, khó thở hoặc đau bụng nhiều.";
 
 const checkedDayByClinic = new Map<string, string>();
+const vitalsCheckedClinics = new Set<string>();
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -447,6 +448,7 @@ export async function ensureDemoActivity(
   const existingRows = (existing ?? []) as Array<{ code: string; created_at: string }>;
   if (existingRows.length >= BUSY_CLINIC_THRESHOLD) {
     checkedDayByClinic.set(clinic.id, todayStr);
+    await ensureDemoHomeVitalsTable(db, clinic.id);
     return 0;
   }
 
@@ -536,6 +538,7 @@ export async function ensureDemoActivity(
 
   if (planned.length === 0) {
     checkedDayByClinic.set(clinic.id, todayStr);
+    await ensureDemoHomeVitalsTable(db, clinic.id);
     return 0;
   }
 
@@ -830,4 +833,51 @@ async function seedMinhVitals(
       },
     );
   }
+}
+
+/**
+ * Bảo đảm bệnh nhân mạn tính mẫu (Trần Văn Minh) có sẵn lịch sử chỉ số tại nhà
+ * trong bảng `patient_home_vitals` (chạy đúng 1 lần nếu bảng tồn tại và đang rỗng).
+ */
+export async function ensureDemoHomeVitalsTable(
+  db: SupabaseClient,
+  clinicId: string,
+): Promise<void> {
+  if (vitalsCheckedClinics.has(clinicId)) return;
+
+  const { count, error: countErr } = await db
+    .from("patient_home_vitals")
+    .select("id", { count: "exact", head: true })
+    .eq("clinic_id", clinicId);
+
+  if (countErr) {
+    // Bảng chưa tồn tại hoặc chưa cấp quyền -> không khóa cứng, thử lại sau
+    return;
+  }
+
+  vitalsCheckedClinics.add(clinicId);
+  if ((count ?? 0) > 0) return;
+
+  const { data: minhList } = await db
+    .from("patients")
+    .select("id")
+    .eq("clinic_id", clinicId)
+    .ilike("full_name", "Trần Văn Minh")
+    .limit(1);
+
+  const minhId = minhList?.[0]?.id as string | undefined;
+  if (!minhId) return;
+
+  const { data: rxList } = await db
+    .from("prescriptions")
+    .select("id")
+    .eq("clinic_id", clinicId)
+    .eq("patient_id", minhId)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  const rxId = rxList?.[0]?.id as string | undefined;
+  if (!rxId) return;
+
+  await seedMinhVitals(db, { clinicId, patientId: minhId, prescriptionId: rxId });
 }

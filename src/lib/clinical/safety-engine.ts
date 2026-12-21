@@ -428,15 +428,30 @@ export function evaluatePrescriptionSafety(
     "ASPIRIN",
     "WARFARIN",
     "CIPROFLOXACIN",
+    "LEVOFLOXACIN",
     "DOXYCYCLINE",
     "TETRACYCLINE",
+    "PERINDOPRIL",
+    "LOSARTAN",
+    "TELMISARTAN",
+    "ATORVASTATIN",
+    "ROSUVASTATIN",
+    "FENOFIBRATE",
+    "MELOXICAM",
+    "DICLOFENAC",
+    "CELECOXIB",
+    "MEBENDAZOLE",
   ]);
   const breastfeedingContra = new Set([
     "CIPROFLOXACIN",
+    "LEVOFLOXACIN",
     "ASPIRIN",
     "WARFARIN",
     "DOXYCYCLINE",
     "TETRACYCLINE",
+    "ATORVASTATIN",
+    "ROSUVASTATIN",
+    "MELOXICAM",
   ]);
 
   let pediatricReminderAdded = false;

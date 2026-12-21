@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+
+import { AuthShell } from "@/components/auth/auth-shell";
 
 import { RegisterForm } from "./register-form";
 
@@ -12,29 +12,11 @@ export const metadata: Metadata = {
 
 export default function RegisterPage() {
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-b border-border bg-bg">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 font-bold text-ink"
-          >
-            <ShieldCheck className="h-5 w-5 text-primary" aria-hidden />
-            <span>AegisRx</span>
-          </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-muted hover:text-ink"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden />
-            Về trang chủ
-          </Link>
-        </div>
-      </header>
-
-      <main className="flex flex-1 flex-col items-center justify-center px-4 py-12">
-        <RegisterForm />
-      </main>
-    </div>
+    <AuthShell
+      heading="Khởi tạo cơ sở AegisRx trong chưa đầy 1 phút"
+      subheading="Hệ thống chuẩn bị sẵn danh mục hoạt chất, quy tắc kiểm tra tương tác thuốc và dữ liệu mẫu để bác sĩ dùng thử ngay sau khi đăng ký."
+    >
+      <RegisterForm />
+    </AuthShell>
   );
 }

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertOctagon,
+  BookOpen,
   CalendarClock,
   CheckCircle2,
   CreditCard,
@@ -17,6 +18,7 @@ import {
   Sunrise,
   Type,
   Volume2,
+  XCircle,
 } from "lucide-react";
 
 import { OutsideMedicineChecker } from "@/components/outside-check/outside-medicine-checker";
@@ -36,9 +38,11 @@ import {
 } from "./printable-prescription-sheet";
 import { AdherenceMeter } from "./adherence-meter";
 import { HomeVitalsCard } from "./home-vitals-card";
+import { MedicationReminderCard } from "./medication-reminder-card";
 
 export interface SessionDrugLine {
   key: string;
+  drug_code?: string | null;
   brand_name: string;
   dose_text: string;
   instruction: string;
@@ -150,15 +154,19 @@ export function ElderlyPillboxView({
     return `Hướng dẫn uống thuốc hôm nay cho ${patient?.full_name ?? "bác"}. ${parts.join(". ")}`;
   }, [sessions, patient?.full_name]);
 
-  const handleToggleTaken = async (period: DosePeriod) => {
-    const key = getCheckinKey(todayStr, period);
-    const currentTaken = Boolean(checkins[key]?.taken);
+  const handleSetDoseStatus = async (period: DosePeriod, taken: boolean) => {
+    if (prescription.status === "CANCELLED") return;
     setSavingPeriod(period);
     try {
       const res = await fetch(`/api/pillbox/${shareToken}/checkin`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ period, taken: !currentTaken }),
+        body: JSON.stringify({
+          period,
+          taken,
+          status: taken ? "TAKEN" : "MISSED",
+          source: "PATIENT_WEB",
+        }),
       });
       const data = await res.json();
       if (res.ok && data.dose_checkins) {
@@ -414,6 +422,15 @@ export function ElderlyPillboxView({
           </p>
         ) : null}
 
+        {/* Nhắc uống thuốc tự động (Web Push + hướng dẫn iPhone + múi giờ) */}
+        <MedicationReminderCard
+          shareToken={shareToken}
+          prescriptionStatus={prescription.status}
+          activePeriods={activePeriods}
+          initialReminderConfig={meta.reminder_config}
+          largeText={largeText}
+        />
+
         {/* Thanh mức độ uống thuốc đều đặn trong tuần */}
         <AdherenceMeter
           activePeriods={activePeriods}
@@ -431,7 +448,9 @@ export function ElderlyPillboxView({
             const Icon = periodIcon(session.period);
             const key = getCheckinKey(todayStr, session.period);
             const checkin = checkins[key];
-            const isTaken = Boolean(checkin?.taken);
+            const isTaken = checkin?.taken === true;
+            const isMissed = checkin !== undefined && checkin.taken === false;
+            const isCancelled = prescription.status === "CANCELLED";
             const sessionSpeech =
               session.drugs.length > 0
                 ? `${session.title}. ${session.drugs
@@ -518,6 +537,16 @@ export function ElderlyPillboxView({
                               {drug.separation_note}
                             </p>
                           ) : null}
+                          {drug.drug_code ? (
+                            <Link
+                              href={`/drugs/${encodeURIComponent(drug.drug_code)}`}
+                              target="_blank"
+                              className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-primary-accessible hover:underline"
+                            >
+                              <BookOpen className="h-3 w-3" aria-hidden />
+                              Thông tin thuốc
+                            </Link>
+                          ) : null}
                         </div>
                       ))
                     )}
@@ -525,12 +554,12 @@ export function ElderlyPillboxView({
                 </div>
 
                 {session.drugs.length > 0 ? (
-                  <div className="border-t border-border p-4">
+                  <div className="space-y-2 border-t border-border p-4">
                     <button
                       type="button"
-                      disabled={savingPeriod === session.period}
-                      onClick={() => handleToggleTaken(session.period)}
-                      className={`flex w-full items-center justify-center gap-2 rounded-md font-bold transition-colors ${
+                      disabled={savingPeriod === session.period || isCancelled}
+                      onClick={() => handleSetDoseStatus(session.period, true)}
+                      className={`flex w-full items-center justify-center gap-2 rounded-md font-bold transition-colors disabled:opacity-50 ${
                         largeText ? "py-4 text-lg" : "py-3 text-sm"
                       } ${
                         isTaken
@@ -539,11 +568,36 @@ export function ElderlyPillboxView({
                       }`}
                     >
                       <CheckCircle2 className="h-5 w-5" aria-hidden />
-                      {isTaken ? "Đã uống xong" : "Đã uống"}
+                      {isTaken
+                        ? "Đã uống xong"
+                        : isMissed
+                          ? "Đã uống bù"
+                          : "Đã uống"}
                     </button>
+
+                    {!isCancelled && !isTaken ? (
+                      <button
+                        type="button"
+                        disabled={savingPeriod === session.period}
+                        onClick={() => handleSetDoseStatus(session.period, false)}
+                        className={`flex w-full items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold transition-colors ${
+                          isMissed
+                            ? "border-[#fecaca] bg-critical-bg text-critical-fg"
+                            : "border-border bg-bg text-ink-muted hover:border-[#fecaca] hover:bg-critical-bg/50 hover:text-critical-fg"
+                        }`}
+                      >
+                        <XCircle className="h-3.5 w-3.5" aria-hidden />
+                        {isMissed ? "Đã ghi nhận bỏ lỡ cữ này" : "Báo bỏ lỡ cữ này"}
+                      </button>
+                    ) : null}
+
                     {isTaken && checkin?.taken_at ? (
-                      <p className="mt-1.5 text-center text-xs font-medium text-safe-fg">
-                        Ghi nhận lúc {formatDateTimeVi(checkin.taken_at)}
+                      <p className="text-center text-xs font-medium text-safe-fg">
+                        Đã uống lúc {formatDateTimeVi(checkin.taken_at)}
+                      </p>
+                    ) : isMissed && checkin?.taken_at ? (
+                      <p className="text-center text-xs font-medium text-critical-fg">
+                        Ghi nhận bỏ lỡ lúc {formatDateTimeVi(checkin.taken_at)}
                       </p>
                     ) : null}
                   </div>

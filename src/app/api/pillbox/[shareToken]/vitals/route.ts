@@ -1,8 +1,8 @@
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { persistHomeVital } from "@/lib/home-vitals";
+import { verifyPillboxAccess } from "@/lib/security/pillbox-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const vitalSchema = z
@@ -46,8 +46,14 @@ export async function POST(
     );
   }
 
-  const cookieStore = await cookies();
-  if (cookieStore.get(`agx_pb_${shareToken}`)?.value !== "1") {
+  const access = await verifyPillboxAccess(shareToken);
+  if (!access.prescription) {
+    return NextResponse.json(
+      { error: "Không tìm thấy sổ thuốc." },
+      { status: 404 },
+    );
+  }
+  if (!access.authorized) {
     return NextResponse.json(
       { error: "Vui lòng xác nhận đúng người nhà trước khi ghi chỉ số." },
       { status: 401 },

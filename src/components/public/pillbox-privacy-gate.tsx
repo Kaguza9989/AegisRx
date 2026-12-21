@@ -9,7 +9,7 @@ interface PillboxPrivacyGateProps {
   shareToken: string;
   prescriptionCode: string;
   clinicName: string;
-  demoHint: string;
+  demoHint?: string | null;
 }
 
 export function PillboxPrivacyGate({
@@ -91,9 +91,11 @@ export function PillboxPrivacyGate({
             />
           </div>
 
-          <p className="rounded-md border border-border-accent bg-surface-highlight px-3 py-2 text-center text-xs text-primary">
-            Gợi ý thử nghiệm mở nhanh: <strong className="font-mono">{demoHint}</strong>
-          </p>
+          {demoHint ? (
+            <p className="rounded-md border border-border-accent bg-surface-highlight px-3 py-2 text-center text-xs text-primary">
+              Gợi ý thử nghiệm mở nhanh: <strong className="font-mono">{demoHint}</strong>
+            </p>
+          ) : null}
 
           {error ? (
             <div className="rounded-md border border-[#fecaca] bg-critical-bg px-3 py-2.5 text-xs font-semibold text-critical-fg">
