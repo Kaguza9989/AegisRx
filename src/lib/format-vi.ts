@@ -70,6 +70,26 @@ export function translateAuditActionVi(action: string): string {
     STRESS_TEST_EXECUTED: "Kiểm tra trừ kho đồng thời",
     FEFO_STRESS_TEST_EXECUTED: "Kiểm tra trừ kho đồng thời nhiều luồng",
     DEMO_ACTIVITY_SEEDED: "Nạp dữ liệu hoạt động mẫu 7 ngày",
+    CDSS_TRIAGE_REVIEW_CONFIRMED:
+      "Bác sĩ xác nhận tóm tắt CDSS, Triage & rà soát xét nghiệm",
+    IOT_TELEMETRY_FILTERED_SYNC:
+      "Đồng bộ sinh hiệu IoT sau bộ lọc nhiễu chống báo động giả",
+    DR_BACKUP_RESTORE_DRILL_COMPLETED:
+      "Hoàn tất diễn tập sao lưu & phục hồi thảm họa (DR Drill)",
+    UNIFIED_MED_OUTSIDE_ADDED:
+      "Thêm thuốc mua ngoài vào Danh sách thuốc hợp nhất (FMK)",
+    UNIFIED_MED_DISCONTINUED:
+      "Đánh dấu Đã ngưng thuốc trong Danh sách thuốc hợp nhất (FMK)",
+    UNIFIED_MED_REACTIVATED:
+      "Kích hoạt lại thuốc đang uống trong Danh sách thuốc hợp nhất",
+    QR_PRESCRIPTION_VERIFIED_DISPENSED:
+      "Nhà thuốc quét QR xác thực & khóa cấp phát đơn (chống cấp trùng)",
+    ADR_YELLOW_CARD_REPORTED:
+      "Ghi nhận báo cáo phản ứng có hại của thuốc (ADR / Yellow Card)",
+    ADR_YELLOW_CARD_CONFIRMED_ALLERGY_SYNCED:
+      "Bác sĩ xác nhận ADR & tự động cập nhật hoạt chất vào mục Dị ứng",
+    ADR_YELLOW_CARD_REVIEWED:
+      "Bác sĩ hoàn tất thẩm định báo cáo phản ứng có hại (ADR)",
   };
   return map[action] ?? action;
 }

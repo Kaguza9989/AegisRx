@@ -7,6 +7,8 @@ import { ShieldCheck } from "lucide-react";
 import { DrugLookupCatalog } from "@/components/drugs/drug-lookup-catalog";
 import { loadEnrichedFormulary } from "@/lib/clinical/drug-lookup";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasServiceRoleKey } from "@/lib/supabase/config";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Tra cứu thuốc phổ biến — AegisRx",
@@ -34,8 +36,8 @@ async function PublicDrugsLoader({
 }) {
   await connection();
   const sp = await searchParamsPromise;
-  const admin = createAdminClient();
-  const formulary = await loadEnrichedFormulary(admin);
+  const db = hasServiceRoleKey() ? createAdminClient() : await createClient();
+  const formulary = await loadEnrichedFormulary(db);
 
   return (
     <div className="min-h-screen">

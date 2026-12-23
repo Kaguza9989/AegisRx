@@ -9,12 +9,14 @@ import {
   Building2,
   ClipboardList,
   FilePlus2,
+  Gauge,
   LayoutGrid,
   LogOut,
   Menu,
   ScanLine,
   ShieldCheck,
   Users,
+  Watch,
   X,
 } from "lucide-react";
 
@@ -66,6 +68,22 @@ const NAV_ITEMS = [
     label: "Kiểm tra thuốc ngoài",
     mobileLabel: "Thuốc ngoài",
     icon: ScanLine,
+    exact: false,
+    bottomNav: false,
+  },
+  {
+    href: "/dashboard/iot",
+    label: "IoT & Sinh hiệu",
+    mobileLabel: "IoT Y tế",
+    icon: Watch,
+    exact: false,
+    bottomNav: false,
+  },
+  {
+    href: "/dashboard/observability",
+    label: "Chất lượng & Quan sát",
+    mobileLabel: "Quan sát",
+    icon: Gauge,
     exact: false,
     bottomNav: false,
   },
@@ -288,6 +306,8 @@ export function DashboardSidebarShell({
             className={`relative flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 text-[11px] transition-colors ${
               mobileOpen ||
               isActiveRoute("/dashboard/outside-check", false) ||
+              isActiveRoute("/dashboard/iot", false) ||
+              isActiveRoute("/dashboard/observability", false) ||
               isActiveRoute("/dashboard/settings", false) ||
               isActiveRoute("/clinic-profile", false)
                 ? "font-semibold text-primary-accessible"

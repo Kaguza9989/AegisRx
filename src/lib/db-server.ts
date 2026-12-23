@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { getOrBootstrapClinic } from "@/lib/bootstrap-clinic";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasServiceRoleKey } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type { Clinic, DateString, Drug } from "@/lib/types";
 
@@ -38,6 +39,16 @@ export async function getClinicSessionContext(): Promise<ClinicSessionContext | 
   const boot = await getOrBootstrapClinic();
   if (!boot) {
     return null;
+  }
+
+  if (!hasServiceRoleKey()) {
+    return {
+      clinic: boot.clinic,
+      userId: boot.userId,
+      userEmail: boot.userEmail,
+      db: await createClient(),
+      dbError: boot.dbError,
+    };
   }
 
   const admin = createAdminClient();

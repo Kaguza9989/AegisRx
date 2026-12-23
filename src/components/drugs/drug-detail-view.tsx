@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
+import { resolveDrugVisual } from "@/lib/clinical/drug-visuals";
 import { formatDateTimeVi, formatNumberVi, formatVnd } from "@/lib/format-vi";
 import type { DrugDetailPayload, DrugReviewStatus } from "@/lib/types";
 
@@ -102,6 +103,7 @@ export function DrugDetailView({
   };
 
   const isVerified = drug.review_status === "VERIFIED";
+  const visual = resolveDrugVisual(drug);
 
   return (
     <div className="space-y-6">
@@ -129,37 +131,54 @@ export function DrugDetailView({
       {/* Thẻ thông tin chính */}
       <section className="card overflow-hidden">
         <div className="border-b border-border bg-surface-highlight px-6 py-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded border border-border-accent bg-bg px-2.5 py-0.5 text-xs font-semibold text-primary-accessible">
-                  {drug.therapeutic_group}
-                </span>
-                {isVerified ? (
-                  <span className="badge badge-safe">
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
-                    Dược sĩ đã kiểm tra
-                  </span>
-                ) : (
-                  <span className="badge badge-warning">
-                    <Clock className="h-3.5 w-3.5" aria-hidden />
-                    Chờ dược sĩ kiểm tra lại
-                  </span>
-                )}
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              <div className="w-full shrink-0 overflow-hidden rounded-xl border border-border-accent bg-bg sm:w-44">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={visual.imageSrc}
+                  alt={`${drug.brand_name} — ${visual.imageAlt}`}
+                  className="aspect-[16/11] w-full object-cover"
+                />
+                <p className="border-t border-border bg-bg px-2.5 py-1 text-center text-[11px] font-semibold text-primary-accessible">
+                  {visual.variantLabel}
+                </p>
               </div>
 
-              <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-ink">
-                {drug.brand_name}
-              </h1>
-              <p className="mt-1 text-sm text-ink-muted">
-                Mã thuốc:{" "}
-                <strong className="font-mono text-ink">{drug.code}</strong> ·
-                Dạng bào chế: <strong className="text-ink">{drug.dosage_form ?? "Chuẩn"}</strong> ·
-                Đơn vị: <strong className="text-ink">{drug.unit}</strong>
-              </p>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded border border-border-accent bg-bg px-2.5 py-0.5 text-xs font-semibold text-primary-accessible">
+                    {drug.therapeutic_group}
+                  </span>
+                  {isVerified ? (
+                    <span className="badge badge-safe">
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+                      Dược sĩ đã kiểm tra
+                    </span>
+                  ) : (
+                    <span className="badge badge-warning">
+                      <Clock className="h-3.5 w-3.5" aria-hidden />
+                      Chờ dược sĩ kiểm tra lại
+                    </span>
+                  )}
+                </div>
+
+                <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-ink">
+                  {drug.brand_name}
+                </h1>
+                <p className="mt-1 text-sm text-ink-muted">
+                  Mã thuốc:{" "}
+                  <strong className="font-mono text-ink">{drug.code}</strong> ·
+                  Dạng bào chế: <strong className="text-ink">{drug.dosage_form ?? "Chuẩn"}</strong> ·
+                  Đơn vị: <strong className="text-ink">{drug.unit}</strong>
+                </p>
+                <p className="mt-1.5 inline-block rounded-md border border-border bg-bg px-2.5 py-1 text-xs font-medium text-ink">
+                  Lưu ý dạng thuốc: {visual.usageHint}
+                </p>
+              </div>
             </div>
 
-            <div className="rounded-lg border border-border-accent bg-bg px-4 py-3 text-left sm:text-right">
+            <div className="rounded-lg border border-border-accent bg-bg px-4 py-3 text-left md:text-right">
               <p className="text-[11px] font-semibold uppercase text-ink-muted">
                 Giá tham khảo
               </p>

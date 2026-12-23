@@ -26,6 +26,7 @@ import {
 
 import { PatientSpecialBadges } from "@/components/patients/patient-special-badges";
 import type { ClinicDoctor } from "@/lib/clinic-legal";
+import { resolveDrugVisual } from "@/lib/clinical/drug-visuals";
 import type {
   SafetyReport,
   ScheduleSlot,
@@ -36,6 +37,7 @@ import { parsePatientProfile } from "@/lib/patient-profile";
 import type { Drug, Patient, Prescription } from "@/lib/types";
 
 import { AiDraftBanner, type AiDraftBannerItem } from "./ai-draft-banner";
+import { CdssTriagePanel } from "./cdss-triage-panel";
 import { PatientSearchCombobox } from "./patient-search-combobox";
 import {
   PrescriptionHistoryTable,
@@ -1243,6 +1245,25 @@ export function PrescribeStation({
             </div>
           </div>
 
+          {/* Trợ lý Hỗ trợ Lâm sàng: CDSS / Tóm tắt bệnh sử / Triage / Phát hiện trùng Xét nghiệm */}
+          {selectedPatient ? (
+            <CdssTriagePanel
+              key={selectedPatient.id}
+              patientId={selectedPatient.id}
+              patientName={selectedPatient.full_name}
+              diagnosisNote={diagnosisNote}
+              symptomNote={symptomNote}
+              doctorName={
+                activeDoctors.find((d) => d.id === selectedDoctorId)
+                  ?.full_name ?? "Bác sĩ kê đơn"
+              }
+              doctorLicense={
+                activeDoctors.find((d) => d.id === selectedDoctorId)
+                  ?.license_number ?? ""
+              }
+            />
+          ) : null}
+
           {/* Danh mục thuốc */}
           <div className="card p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1358,6 +1379,37 @@ export function PrescribeStation({
                   Thêm thuốc
                 </button>
               </div>
+
+              {/* Khung xem trước hình ảnh thực tế đồng bộ theo đúng loại thuốc đang chọn */}
+              {selectedPickerDrug ? (
+                (() => {
+                  const pickerVisual = resolveDrugVisual(selectedPickerDrug);
+                  return (
+                    <div className="flex items-center gap-3 rounded-lg border border-border-accent bg-surface-highlight/70 p-2.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={pickerVisual.imageSrc}
+                        alt={`${selectedPickerDrug.brand_name} — ${pickerVisual.imageAlt}`}
+                        className="h-14 w-20 shrink-0 rounded-md border border-border bg-white object-cover"
+                      />
+                      <div className="min-w-0 flex-1 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-ink">
+                            {selectedPickerDrug.brand_name}
+                          </span>
+                          <span className="rounded border border-border-accent bg-white px-1.5 py-0.5 text-[10px] font-semibold text-primary-accessible">
+                            {pickerVisual.variantLabel}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                          Dạng: {selectedPickerDrug.dosage_form ?? pickerVisual.categoryLabel} ·{" "}
+                          {pickerVisual.usageHint}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : null}
             </div>
 
             {lines.length === 0 ? (
@@ -1386,6 +1438,7 @@ export function PrescribeStation({
                   const isInsufficient = stockInfo
                     ? !stockInfo.sufficient
                     : qty > drug.available_stock;
+                  const lineVisual = resolveDrugVisual(drug);
 
                   return (
                     <div
@@ -1396,42 +1449,57 @@ export function PrescribeStation({
                           : "border-border bg-bg-subtle/60"
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-bold text-ink">
-                              {drug.brand_name}
-                            </p>
-                            <Link
-                              href={`/dashboard/drugs/${encodeURIComponent(drug.code)}`}
-                              target="_blank"
-                              className="inline-flex items-center gap-1 rounded border border-border-accent bg-surface-highlight px-1.5 py-0.5 text-[11px] font-semibold text-primary-accessible hover:bg-accent"
-                            >
-                              <BookOpen className="h-3 w-3" aria-hidden />
-                              Chi tiết
-                            </Link>
-                          </div>
-                          <p className="mt-0.5 text-xs text-ink-muted">
-                            Hoạt chất:{" "}
-                            {drug.ingredients.length > 0
-                              ? drug.ingredients
-                                  .map((i) => `${i.name} ${i.amount_mg}mg`)
-                                  .join(" + ")
-                              : "Chưa khai báo"}
-                          </p>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                            <span className="rounded border border-border-accent bg-surface-highlight px-2 py-0.5 font-semibold text-primary">
-                              {formatSchedulePills(
-                                line.dose_units_per_take,
-                                line.doses_per_day,
-                                line.morning_noon_evening,
-                              )}
-                            </span>
-                            {line.usage_note ? (
-                              <span className="rounded border border-border bg-white px-2 py-0.5 font-medium text-ink-muted">
-                                {line.usage_note}
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={lineVisual.imageSrc}
+                            alt={`${drug.brand_name} — ${lineVisual.imageAlt}`}
+                            className="h-14 w-20 shrink-0 rounded-md border border-border bg-white object-cover"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm font-bold text-ink">
+                                {drug.brand_name}
+                              </p>
+                              <span className="rounded border border-border bg-white px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
+                                {lineVisual.variantLabel}
                               </span>
-                            ) : null}
+                              <Link
+                                href={`/dashboard/drugs/${encodeURIComponent(drug.code)}`}
+                                target="_blank"
+                                className="inline-flex items-center gap-1 rounded border border-border-accent bg-surface-highlight px-1.5 py-0.5 text-[11px] font-semibold text-primary-accessible hover:bg-accent"
+                              >
+                                <BookOpen className="h-3 w-3" aria-hidden />
+                                Chi tiết
+                              </Link>
+                            </div>
+                            <p className="mt-0.5 text-xs text-ink-muted">
+                              Hoạt chất:{" "}
+                              {drug.ingredients.length > 0
+                                ? drug.ingredients
+                                    .map((i) => `${i.name} ${i.amount_mg}mg`)
+                                    .join(" + ")
+                                : "Chưa khai báo"}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                              <span className="rounded border border-border-accent bg-surface-highlight px-2 py-0.5 font-semibold text-primary">
+                                {formatSchedulePills(
+                                  line.dose_units_per_take,
+                                  line.doses_per_day,
+                                  line.morning_noon_evening,
+                                )}
+                              </span>
+                              {line.usage_note ? (
+                                <span className="rounded border border-border bg-white px-2 py-0.5 font-medium text-ink-muted">
+                                  {line.usage_note}
+                                </span>
+                              ) : (
+                                <span className="rounded border border-border bg-white px-2 py-0.5 font-medium text-ink-muted">
+                                  {lineVisual.usageHint}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 

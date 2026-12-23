@@ -49,6 +49,7 @@ import { deduplicatePatients } from "@/lib/patient-dedup";
 import { extractPrescriptionMeta } from "@/lib/prescription-meta";
 import { triggerOpportunisticReminderSweep } from "@/lib/reminders/dispatcher";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasServiceRoleKey } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
@@ -104,6 +105,9 @@ function OverviewSkeleton() {
 }
 
 async function getWorkingDb() {
+  if (!hasServiceRoleKey()) {
+    return createClient();
+  }
   const admin = createAdminClient();
   const probe = await admin.from("clinics").select("id").limit(1);
   if (!probe.error) {
