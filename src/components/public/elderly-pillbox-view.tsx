@@ -31,7 +31,16 @@ import {
   type DosePeriod,
   type PrescriptionMeta,
 } from "@/lib/prescription-meta";
-import type { Clinic, Drug, Patient, Prescription } from "@/lib/types";
+import type { SafetyEngineItem } from "@/lib/clinical/safety-engine";
+import type {
+  ActiveIngredient,
+  Clinic,
+  Drug,
+  DrugIngredient,
+  IngredientInteraction,
+  Patient,
+  Prescription,
+} from "@/lib/types";
 
 import {
   PrintablePrescriptionSheet,
@@ -69,7 +78,15 @@ interface ElderlyPillboxViewProps {
   todayStr: string;
   sessions: DaySessionGroup[];
   printableItems: PrintableDrugItem[];
-  catalogDrugs: Pick<Drug, "id" | "code" | "brand_name" | "unit">[];
+  catalogDrugs: Drug[];
+  outsideClinicalContext?: {
+    patient: Patient | null;
+    existingItems: SafetyEngineItem[];
+    ingredients: ActiveIngredient[];
+    drugIngredients: DrugIngredient[];
+    interactions: IngredientInteraction[];
+    currentYear: number;
+  };
   vietQrUrl: string;
   bankBin: string;
   bankAccount: string;
@@ -93,6 +110,7 @@ export function ElderlyPillboxView({
   sessions,
   printableItems,
   catalogDrugs,
+  outsideClinicalContext,
   vietQrUrl,
   bankBin,
   bankAccount,
@@ -644,6 +662,12 @@ export function ElderlyPillboxView({
                 mode="PILLBOX"
                 shareToken={shareToken}
                 catalogDrugs={catalogDrugs}
+                ingredients={outsideClinicalContext?.ingredients ?? []}
+                drugIngredients={outsideClinicalContext?.drugIngredients ?? []}
+                interactions={outsideClinicalContext?.interactions ?? []}
+                fixedPatient={outsideClinicalContext?.patient ?? null}
+                fixedPrescriptionItems={outsideClinicalContext?.existingItems ?? []}
+                currentYear={outsideClinicalContext?.currentYear ?? currentYear}
                 compact
               />
             </div>

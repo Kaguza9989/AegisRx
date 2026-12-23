@@ -12,6 +12,7 @@ import { PillboxPrivacyGate } from "@/components/public/pillbox-privacy-gate";
 import type { PrintableDrugItem } from "@/components/public/printable-prescription-sheet";
 import { getAppBaseUrl } from "@/lib/app-url";
 import { getClinicLegalProfile } from "@/lib/clinic-legal";
+import { loadClinicalReferenceBundle } from "@/lib/clinical/clinical-data";
 import type { ScheduleSlot } from "@/lib/clinical/safety-engine";
 import { getDemoPillboxConfig } from "@/lib/demo-config";
 import { getVietnamTodayInfo } from "@/lib/db-server";
@@ -245,7 +246,7 @@ async function DigitalPillboxContent({
     clinicRes,
     patientRes,
     itemsRes,
-    catalogRes,
+    clinicalBundle,
     legalProfile,
     accessCheck,
     doseLogsRes,
@@ -270,11 +271,7 @@ async function DigitalPillboxContent({
         "id, prescription_id, drug_id, quantity, dose_units_per_take, doses_per_day, days_supply, unit_price, allocated_batches",
       )
       .eq("prescription_id", prescription.id),
-    admin
-      .from("drugs")
-      .select("id, code, brand_name, unit")
-      .eq("is_global", true)
-      .order("brand_name", { ascending: true }),
+    loadClinicalReferenceBundle(admin, prescription.clinic_id),
     getClinicLegalProfile(admin, prescription.clinic_id),
     verifyPillboxAccess(shareToken),
     admin
@@ -387,12 +384,20 @@ async function DigitalPillboxContent({
       todayStr={todayStr}
       sessions={sessions}
       printableItems={printableItems}
-      catalogDrugs={
-        (catalogRes.data ?? []) as Pick<
-          Drug,
-          "id" | "code" | "brand_name" | "unit"
-        >[]
-      }
+      catalogDrugs={clinicalBundle.drugs}
+      outsideClinicalContext={{
+        patient: patient ?? null,
+        existingItems: items.map((i) => ({
+          drug_id: i.drug_id,
+          dose_units_per_take: Number(i.dose_units_per_take),
+          doses_per_day: Number(i.doses_per_day),
+          days_supply: Number(i.days_supply),
+        })),
+        ingredients: clinicalBundle.ingredients,
+        drugIngredients: clinicalBundle.drugIngredients,
+        interactions: clinicalBundle.interactions,
+        currentYear,
+      }}
       vietQrUrl={vietQrUrl}
       bankBin={bankBin}
       bankAccount={bankAccount}

@@ -200,10 +200,16 @@ export async function POST(request: Request) {
           ...evaluation.safety_report,
           summary_text:
             matchedOutsideItems.length === 0
-              ? "Chưa kiểm tra được thuốc mua ngoài nào vì tên thuốc chưa khớp danh mục hệ thống. Không thể kết luận an toàn — vui lòng chọn đúng tên thuốc trong danh mục hoặc hỏi bác sĩ/dược sĩ."
-              : `Đã đối chiếu ${matchedOutsideItems.length} thuốc khớp danh mục và chưa phát hiện tương tác, nhưng còn ${unmatchedNames.length} thuốc chưa có trong danh mục (${unmatchedNames.join(", ")}). Chưa thể kết luận an toàn hoàn toàn — vui lòng hỏi thêm bác sĩ hoặc dược sĩ.`,
+              ? "Chưa kiểm tra được thuốc mua ngoài nào vì tên thuốc chưa khớp danh mục đối chiếu. Vui lòng chọn đúng thuốc trong danh mục hoặc hỏi ý kiến bác sĩ, dược sĩ."
+              : `Đã đối chiếu ${matchedOutsideItems.length} thuốc trong danh mục nhưng còn ${unmatchedNames.length} thuốc ngoài danh mục (${unmatchedNames.join(", ")}). Chưa kiểm tra được đầy đủ — vui lòng hỏi thêm bác sĩ hoặc dược sĩ.`,
         }
-      : evaluation.safety_report;
+      : checkStatus === "SAFE"
+        ? {
+            ...evaluation.safety_report,
+            summary_text:
+              "Chưa thấy cảnh báo dị ứng, trùng hoạt chất, quá liều hay tương tác trong phạm vi danh mục đối chiếu. Người bệnh vẫn nên hỏi ý kiến bác sĩ hoặc dược sĩ trước khi dùng thêm thuốc.",
+          }
+        : evaluation.safety_report;
 
   return NextResponse.json({
     safety_report: responseSafetyReport,
