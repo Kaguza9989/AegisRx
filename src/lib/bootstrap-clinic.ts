@@ -17,6 +17,7 @@ import {
 import { appendAuditLog } from "@/lib/security/crypto";
 import { ensureDemoActivity, ensureDemoHomeVitalsTable } from "@/lib/demo-activity";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasServiceRoleKey } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type { Clinic, DateString, Drug } from "@/lib/types";
 
@@ -76,6 +77,19 @@ function isPermissionDeniedError(err: { code?: string; message?: string } | null
 async function resolveWorkingDbClient(
   userClient: SupabaseClient,
 ): Promise<{ db: SupabaseClient; usingAdmin: boolean; permissionError?: string }> {
+  if (!hasServiceRoleKey()) {
+    const userProbe = await userClient.from("clinics").select("id").limit(1);
+    if (!userProbe.error) {
+      return { db: userClient, usingAdmin: false };
+    }
+    return {
+      db: userClient,
+      usingAdmin: false,
+      permissionError:
+        "Thiếu biến SUPABASE_SERVICE_ROLE_KEY trong .env.local nên không thể khởi tạo dữ liệu phòng khám tự động.",
+    };
+  }
+
   const admin = createAdminClient();
   const adminProbe = await admin.from("clinics").select("id").limit(1);
   if (!adminProbe.error) {

@@ -9,12 +9,14 @@ import {
   Building2,
   ClipboardList,
   FilePlus2,
+  Gauge,
   LayoutGrid,
   LogOut,
   Menu,
   ScanLine,
   ShieldCheck,
   Users,
+  Watch,
   X,
 } from "lucide-react";
 
@@ -67,6 +69,22 @@ const NAV_ITEMS = [
     label: "Kiểm tra thuốc ngoài",
     mobileLabel: "Thuốc ngoài",
     icon: ScanLine,
+    exact: false,
+    bottomNav: false,
+  },
+  {
+    href: "/dashboard/iot",
+    label: "IoT & Sinh hiệu",
+    mobileLabel: "IoT Y tế",
+    icon: Watch,
+    exact: false,
+    bottomNav: false,
+  },
+  {
+    href: "/dashboard/observability",
+    label: "Chất lượng & Quan sát",
+    mobileLabel: "Quan sát",
+    icon: Gauge,
     exact: false,
     bottomNav: false,
   },
@@ -147,7 +165,7 @@ export function DashboardSidebarShell({
                   key={item.href}
                   href={item.href}
                   aria-current={active ? "page" : undefined}
-                  className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
+                  className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[13px] transition-colors ${
                     active
                       ? "border-primary-accessible bg-primary-accessible font-semibold text-white shadow-sm"
                       : "border-transparent font-medium text-ink-muted hover:border-border hover:bg-surface-highlight hover:text-primary-accessible"
@@ -292,6 +310,8 @@ export function DashboardSidebarShell({
             className={`relative flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 text-[11px] transition-colors ${
               mobileOpen ||
               isActiveRoute("/dashboard/outside-check", false) ||
+              isActiveRoute("/dashboard/iot", false) ||
+              isActiveRoute("/dashboard/observability", false) ||
               isActiveRoute("/dashboard/settings", false) ||
               isActiveRoute("/clinic-profile", false)
                 ? "font-semibold text-primary-accessible"

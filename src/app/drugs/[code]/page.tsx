@@ -8,6 +8,8 @@ import { ShieldCheck } from "lucide-react";
 import { DrugDetailView } from "@/components/drugs/drug-detail-view";
 import { loadDrugMonographByCode } from "@/lib/clinical/drug-lookup";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasServiceRoleKey } from "@/lib/supabase/config";
+import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "Thông tin thuốc chi tiết — AegisRx",
@@ -31,9 +33,9 @@ async function PublicDrugDetailLoader({
 }) {
   await connection();
   const params = await paramsPromise;
-  const admin = createAdminClient();
+  const db = hasServiceRoleKey() ? createAdminClient() : await createClient();
   const drug = await loadDrugMonographByCode(
-    admin,
+    db,
     decodeURIComponent(params.code),
   );
   if (!drug) {

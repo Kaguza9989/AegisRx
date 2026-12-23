@@ -368,3 +368,97 @@ export interface PrescriptionAdherenceSummary {
   active_periods: Array<"MORNING" | "NOON" | "EVENING">;
   entries: AdherenceDayEntry[];
 }
+
+// ---------- patient_medication_records (Danh sách thuốc hợp nhất FMK - Đan Mạch) ----------
+export type MedicationRecordSourceType = "PRESCRIPTION" | "OUTSIDE";
+export type MedicationRecordStatus = "ACTIVE" | "DISCONTINUED";
+
+export interface PatientMedicationRecord {
+  id: UUID;
+  clinic_id: UUID;
+  patient_id: UUID;
+  source_type: MedicationRecordSourceType;
+  prescription_id: UUID | null;
+  prescription_item_id: UUID | null;
+  drug_id: UUID | null;
+  custom_drug_name: string;
+  dose_units_per_take: number;
+  doses_per_day: number;
+  source_label: string;
+  status: MedicationRecordStatus;
+  discontinued_at: Timestamp | null;
+  discontinued_by: string | null;
+  discontinued_reason: string | null;
+  started_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface UnifiedMedicationEntry {
+  key: string;
+  record_id: UUID | null;
+  source_type: MedicationRecordSourceType;
+  source_label: string;
+  prescription_id: UUID | null;
+  prescription_code: string | null;
+  prescription_item_id: UUID | null;
+  drug_id: UUID | null;
+  drug_code: string | null;
+  brand_name: string;
+  dosage_form: string | null;
+  unit: string;
+  dose_units_per_take: number;
+  doses_per_day: number;
+  days_supply: number | null;
+  status: MedicationRecordStatus;
+  started_at: Timestamp;
+  discontinued_at: Timestamp | null;
+  discontinued_by: string | null;
+  discontinued_reason: string | null;
+  ingredients: Array<{ code: string; name: string; amount_mg: number }>;
+}
+
+// ---------- prescription_qr_fulfillments (Mã QR Xác thực Đơn điện tử & Chống cấp trùng) ----------
+export interface PrescriptionQrFulfillment {
+  prescription_id: UUID;
+  clinic_id: UUID;
+  qr_verification_code: string;
+  fulfilled_pharmacy_name: string;
+  fulfilled_pharmacist_name: string;
+  fulfilled_license_number: string;
+  verification_hash: string;
+  fulfilled_at: Timestamp;
+}
+
+// ---------- adverse_drug_reactions (Báo cáo ADR Yellow Card - Anh Quốc) ----------
+export type AdrReactionType =
+  | "ALLERGY_HYPERSENSITIVITY"
+  | "SIDE_EFFECT_INTOLERANCE";
+export type AdrReportStatus =
+  | "PENDING_REVIEW"
+  | "CONFIRMED_SYNCED_ALLERGY"
+  | "CONFIRMED_RECORDED_ONLY"
+  | "REJECTED";
+
+export interface AdverseDrugReaction {
+  id: UUID;
+  clinic_id: UUID;
+  patient_id: UUID;
+  prescription_id: UUID | null;
+  suspected_drug_id: UUID | null;
+  suspected_drug_name: string;
+  suspected_ingredient_code: string | null;
+  suspected_ingredient_name: string | null;
+  severity: InteractionSeverity;
+  reaction_type: AdrReactionType;
+  symptoms: string;
+  onset_description: string;
+  outcome_note: string;
+  reported_by: string;
+  status: AdrReportStatus;
+  confirmed_by_doctor: string | null;
+  confirmed_doctor_license: string | null;
+  doctor_assessment_note: string | null;
+  confirmed_at: Timestamp | null;
+  synced_allergy_code: string | null;
+  created_at: Timestamp;
+}

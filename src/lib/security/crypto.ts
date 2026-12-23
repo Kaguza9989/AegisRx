@@ -3,6 +3,8 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasServiceRoleKey } from "@/lib/supabase/config";
+import { createClient } from "@/lib/supabase/server";
 import type { AuditLog, Json } from "@/lib/types";
 
 export const AUDIT_GENESIS_HASH = "GENESIS";
@@ -54,7 +56,9 @@ export async function appendAuditLog(
   entityId: string | null,
   payload: Json,
 ): Promise<AuditLog> {
-  const supabase = createAdminClient();
+  const supabase = hasServiceRoleKey()
+    ? createAdminClient()
+    : await createClient();
 
   const { data: latest, error: latestError } = await supabase
     .from("audit_logs")

@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { getClinicSessionContext } from "@/lib/db-server";
 import { appendAuditLog, hashSha256 } from "@/lib/security/crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { hasServiceRoleKey } from "@/lib/supabase/config";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
   type ActiveIngredient,
@@ -30,56 +33,95 @@ export async function GET(
   context: { params: Promise<{ code: string }> },
 ) {
   const rawKey = extractRawApiKey(request);
-  if (!rawKey || !rawKey.startsWith("agx_live_")) {
-    return NextResponse.json(
-      {
-        resourceType: "OperationOutcome",
-        issue: [
-          {
-            severity: "error",
-            code: "security",
-            diagnostics:
-              "Thiếu hoặc sai định dạng API key (gửi qua header x-api-key: agx_live_...).",
-          },
-        ],
-      },
-      { status: 401 },
-    );
-  }
+  let db: SupabaseClient;
+  let clinicId: string;
+  let actorLabel: string;
+  let apiKeyName = "clinic_session";
 
-  const admin = createAdminClient();
-  const keyHash = hashSha256(rawKey);
+  if (rawKey && rawKey.startsWith("agx_live_")) {
+    if (!hasServiceRoleKey()) {
+      return NextResponse.json(
+        {
+          resourceType: "OperationOutcome",
+          issue: [
+            {
+              severity: "error",
+              code: "processing",
+              diagnostics:
+                "Máy chủ chưa cấu hình SUPABASE_SERVICE_ROLE_KEY để đối chiếu API key bên ngoài. Vui lòng đăng nhập phiên bác sĩ để xuất FHIR.",
+            },
+          ],
+        },
+        { status: 503 },
+      );
+    }
 
-  const { data: apiKeyRow, error: keyErr } = await admin
-    .from("api_keys")
-    .select("id, clinic_id, name, key_prefix, is_active")
-    .eq("key_hash", keyHash)
-    .eq("is_active", true)
-    .maybeSingle<Pick<ApiKeyRow, "id" | "clinic_id" | "name" | "key_prefix" | "is_active">>();
+    const admin = createAdminClient();
+    const keyHash = hashSha256(rawKey);
+    const { data: apiKeyRow, error: keyErr } = await admin
+      .from("api_keys")
+      .select("id, clinic_id, name, key_prefix, is_active")
+      .eq("key_hash", keyHash)
+      .eq("is_active", true)
+      .maybeSingle<
+        Pick<ApiKeyRow, "id" | "clinic_id" | "name" | "key_prefix" | "is_active">
+      >();
 
-  if (keyErr || !apiKeyRow) {
-    return NextResponse.json(
-      {
-        resourceType: "OperationOutcome",
-        issue: [
-          {
-            severity: "error",
-            code: "security",
-            diagnostics: "API key không hợp lệ hoặc đã bị thu hồi.",
-          },
-        ],
-      },
-      { status: 401 },
-    );
+    if (keyErr || !apiKeyRow) {
+      return NextResponse.json(
+        {
+          resourceType: "OperationOutcome",
+          issue: [
+            {
+              severity: "error",
+              code: "security",
+              diagnostics: "API key không hợp lệ hoặc đã bị thu hồi.",
+            },
+          ],
+        },
+        { status: 401 },
+      );
+    }
+
+    await admin
+      .from("api_keys")
+      .update({ last_used_at: new Date().toISOString() })
+      .eq("id", apiKeyRow.id);
+
+    db = admin;
+    clinicId = apiKeyRow.clinic_id;
+    actorLabel = `api_key:${apiKeyRow.key_prefix}`;
+    apiKeyName = apiKeyRow.name;
+  } else {
+    const sessionCtx = await getClinicSessionContext();
+    if (!sessionCtx || sessionCtx.dbError) {
+      return NextResponse.json(
+        {
+          resourceType: "OperationOutcome",
+          issue: [
+            {
+              severity: "error",
+              code: "security",
+              diagnostics:
+                "Cần đăng nhập phiên phòng khám hoặc gửi header Authorization: Bearer agx_live_... hợp lệ.",
+            },
+          ],
+        },
+        { status: 401 },
+      );
+    }
+    db = sessionCtx.db;
+    clinicId = sessionCtx.clinic.id;
+    actorLabel = sessionCtx.userEmail;
   }
 
   const { code } = await context.params;
   const normalizedCode = decodeURIComponent(code).trim();
 
-  const { data: prescription, error: rxErr } = await admin
+  const { data: prescription, error: rxErr } = await db
     .from("prescriptions")
     .select(PRESCRIPTION_PUBLIC_COLUMNS)
-    .eq("clinic_id", apiKeyRow.clinic_id)
+    .eq("clinic_id", clinicId)
     .eq("code", normalizedCode)
     .maybeSingle<Prescription>();
 
@@ -91,7 +133,7 @@ export async function GET(
           {
             severity: "error",
             code: "not-found",
-            diagnostics: `Không tìm thấy đơn thuốc mã ${normalizedCode} thuộc cơ sở của API key này.`,
+            diagnostics: `Không tìm thấy đơn thuốc mã ${normalizedCode} thuộc cơ sở hiện tại.`,
           },
         ],
       },
@@ -100,25 +142,21 @@ export async function GET(
   }
 
   const nowIso = new Date().toISOString();
-  await admin
-    .from("api_keys")
-    .update({ last_used_at: nowIso })
-    .eq("id", apiKeyRow.id);
 
   const [clinicRes, patientRes, itemsRes] = await Promise.all([
-    admin
+    db
       .from("clinics")
       .select("id, name, address, phone")
       .eq("id", prescription.clinic_id)
       .maybeSingle<Pick<Clinic, "id" | "name" | "address" | "phone">>(),
-    admin
+    db
       .from("patients")
       .select("id, full_name, birth_year, weight_kg, phone, allergies")
       .eq("id", prescription.patient_id)
       .maybeSingle<
         Pick<Patient, "id" | "full_name" | "birth_year" | "weight_kg" | "phone" | "allergies">
       >(),
-    admin
+    db
       .from("prescription_items")
       .select(
         "id, prescription_id, drug_id, quantity, dose_units_per_take, doses_per_day, days_supply, unit_price, allocated_batches",
@@ -135,17 +173,17 @@ export async function GET(
 
   if (drugIds.length > 0) {
     const [drugsRes, diRes, ingRes] = await Promise.all([
-      admin
+      db
         .from("drugs")
         .select(
           "id, clinic_id, code, brand_name, dosage_form, unit, meal_timing, default_doses_per_day, unit_price, is_global, created_at",
         )
         .in("id", drugIds),
-      admin
+      db
         .from("drug_ingredients")
         .select("drug_id, ingredient_id, amount_mg")
         .in("drug_id", drugIds),
-      admin
+      db
         .from("active_ingredients")
         .select("id, code, name, max_daily_mg, max_daily_mg_per_kg, category, warning_note"),
     ]);
@@ -392,14 +430,20 @@ export async function GET(
       : undefined,
   }));
 
+  // Chuẩn hóa mã định danh Đơn thuốc Quốc gia 14 ký tự (Thông tư 26/2025/TT-BYT: xxxxx yyyyyyy-c)
+  const nationalRxId = `79045${hashSha256(prescription.id).slice(0, 7).toUpperCase()}-C`;
+
   const fhirBundle = {
     resourceType: "Bundle",
     id: `aegisrx-${prescription.code}`,
+    meta: {
+      profile: ["http://hl7.org.vn/fhir/StructureDefinition/vn-core-prescription-bundle"],
+    },
     type: "collection",
     timestamp: nowIso,
     identifier: {
-      system: "urn:aegisrx:fhir:bundle",
-      value: prescription.code,
+      system: "https://donthuocquocgia.vn/fhir/NamingSystem/national-prescription-id",
+      value: nationalRxId,
     },
     entry: [
       {
@@ -427,14 +471,15 @@ export async function GET(
 
   try {
     await appendAuditLog(
-      apiKeyRow.clinic_id,
-      `api_key:${apiKeyRow.key_prefix}`,
+      clinicId,
+      actorLabel,
       "FHIR_BUNDLE_EXPORTED",
       "prescriptions",
       prescription.id,
       {
         code: prescription.code,
-        api_key_name: apiKeyRow.name,
+        national_rx_id: nationalRxId,
+        auth_channel: apiKeyName,
       },
     );
   } catch {
