@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -10,9 +10,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FileSpreadsheet,
   Lock,
   PackagePlus,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -21,7 +23,18 @@ import {
 
 import { BulkStockInModal } from "@/components/inventory/bulk-stock-in-modal";
 import { DrugSearchCombobox } from "@/components/inventory/drug-search-combobox";
+import {
+  InventoryVoucherPreviewModal,
+  InventoryVoucherPrintSheet,
+  type InventoryClinicPrintInfo,
+  type InventoryPrintVoucher,
+} from "@/components/inventory/inventory-print-voucher";
 import { formatDateVi, formatNumberVi, formatVnd } from "@/lib/format-vi";
+import {
+  downloadInventoryCsv,
+  downloadInventoryXlsx,
+  type InventoryReportRow,
+} from "@/lib/inventory-excel";
 import {
   computeConvertedStockIn,
   diffDaysFromToday,
@@ -37,10 +50,22 @@ import type { Drug, InventoryBatch } from "@/lib/types";
 
 type QuickFilter = "ALL" | "EXPIRED" | "NEAR_EXPIRY" | "LOW_STOCK";
 
+function makeVoucherCode(prefix: "PNK" | "PXK" | "BBKK", todayStr: string): string {
+  const compactDate = todayStr.replace(/-/g, "");
+  if (prefix === "BBKK") {
+    return `${prefix}-${compactDate}`;
+  }
+  const vnNow = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const hh = String(vnNow.getUTCHours()).padStart(2, "0");
+  const mm = String(vnNow.getUTCMinutes()).padStart(2, "0");
+  return `${prefix}-${compactDate}-${hh}${mm}`;
+}
+
 interface InventoryManagerProps {
   initialDrugs: Drug[];
   initialBatches: InventoryBatch[];
   ingredientsByDrugId: Record<string, string>;
+  clinicInfo: InventoryClinicPrintInfo;
   todayStr: string;
   isClinicVerified: boolean;
   dbError?: string;
@@ -67,6 +92,7 @@ export function InventoryManager({
   initialDrugs,
   initialBatches,
   ingredientsByDrugId,
+  clinicInfo,
   todayStr,
   isClinicVerified,
   dbError,
@@ -74,6 +100,36 @@ export function InventoryManager({
   const router = useRouter();
   const deductInFlightRef = useRef(false);
   const singleSubmitInFlightRef = useRef(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [lastActionVoucher, setLastActionVoucher] =
+    useState<InventoryPrintVoucher | null>(null);
+  const [activeVoucher, setActiveVoucher] =
+    useState<InventoryPrintVoucher | null>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    function handleOutsideClick(event: MouseEvent) {
+      if (
+        exportMenuRef.current &&
+        !exportMenuRef.current.contains(event.target as Node)
+      ) {
+        setExportMenuOpen(false);
+      }
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setExportMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [exportMenuOpen]);
 
   const [deductingBatchId, setDeductingBatchId] = useState<string | null>(null);
   const [deductPopoverBatchId, setDeductPopoverBatchId] = useState<
@@ -416,14 +472,35 @@ export function InventoryManager({
       }
 
       const createdBatch = payload.data;
+      const createdDrug = drugById.get(createdBatch.drug_id);
+      const lineQty = Number(createdBatch.quantity_initial);
+      const lineUnitCost = Number(createdBatch.cost_price);
+
       setBatches((prev) => [...prev, createdBatch]);
       setExpandedDrugIds((prev) => ({
         ...prev,
         [createdBatch.drug_id]: true,
       }));
       setModalOpen(false);
+      setLastActionVoucher({
+        kind: "STOCK_IN",
+        voucherCode: makeVoucherCode("PNK", todayStr),
+        createdAtIso: createdBatch.created_at || new Date().toISOString(),
+        lines: [
+          {
+            brandName: createdDrug?.brand_name ?? "Thuốc trong danh mục",
+            drugCode: createdDrug?.code ?? "—",
+            batchNumber: createdBatch.batch_number,
+            expiryDate: createdBatch.expiry_date,
+            unit: createdDrug?.unit ?? "đv",
+            quantity: lineQty,
+            unitCost: lineUnitCost,
+            lineTotal: lineQty * lineUnitCost,
+          },
+        ],
+      });
       setSuccessBanner(
-        `Đã nhập thành công lô ${createdBatch.batch_number} (${formatNumberVi(createdBatch.quantity_initial)} đơn vị) và lưu vào lịch sử đối soát.`,
+        `Đã nhập thành công lô ${createdBatch.batch_number} (${formatNumberVi(lineQty)} đơn vị) và lưu vào lịch sử đối soát.`,
       );
       router.refresh();
     } catch {
@@ -458,6 +535,27 @@ export function InventoryManager({
       (sum, b) => sum + Number(b.quantity_initial),
       0,
     );
+    setLastActionVoucher({
+      kind: "STOCK_IN",
+      voucherCode: makeVoucherCode("PNK", todayStr),
+      createdAtIso: new Date().toISOString(),
+      lines: createdBatches.map((batch) => {
+        const drug = drugById.get(batch.drug_id);
+        const qty = Number(batch.quantity_initial);
+        const unitCost = Number(batch.cost_price);
+        return {
+          brandName: drug?.brand_name ?? "Thuốc trong danh mục",
+          drugCode: drug?.code ?? "—",
+          batchNumber: batch.batch_number,
+          expiryDate: batch.expiry_date,
+          unit: drug?.unit ?? "đv",
+          quantity: qty,
+          unitCost,
+          lineTotal: qty * unitCost,
+        };
+      }),
+      note: "Nhập theo phiếu nhiều thuốc",
+    });
     setSuccessBanner(
       `Đã nhập thành công phiếu gồm ${createdBatches.length} lô thuốc (${formatNumberVi(totalUnits)} đơn vị lẻ) vào kho.`,
     );
@@ -490,6 +588,7 @@ export function InventoryManager({
     setDeductingBatchId(batch.id);
     setDeductError(null);
     setSuccessBanner(null);
+    setLastActionVoucher(null);
 
     try {
       const res = await fetch("/api/inventory/deduct", {
@@ -504,10 +603,29 @@ export function InventoryManager({
       if (!res.ok || !payload.data) {
         setDeductError(payload.error ?? "Không thể xuất kho lô thuốc.");
       } else {
+        const drug = drugById.get(batch.drug_id);
+        const unitCost = Number(payload.data.cost_price);
         setBatches((prev) =>
           prev.map((b) => (b.id === batch.id ? payload.data! : b)),
         );
         setDeductPopoverBatchId(null);
+        setLastActionVoucher({
+          kind: "STOCK_OUT",
+          voucherCode: makeVoucherCode("PXK", todayStr),
+          createdAtIso: new Date().toISOString(),
+          item: {
+            brandName: drug?.brand_name ?? "Thuốc trong kho",
+            drugCode: drug?.code ?? "—",
+            batchNumber: batch.batch_number,
+            fefoLabel: batch.fefoRank ? `Thứ tự FEFO #${batch.fefoRank}` : "Lô còn hạn",
+            expiryDate: batch.expiry_date,
+            unit: drug?.unit ?? "đv",
+            quantityDeducted: cleanQty,
+            quantityRemaining: payload.data.quantity_remaining,
+            unitCost,
+            lineTotal: cleanQty * unitCost,
+          },
+        });
         setSuccessBanner(
           `Đã xuất ${formatNumberVi(cleanQty)} đơn vị từ lô ${batch.batch_number}. Số lượng còn lại: ${formatNumberVi(payload.data.quantity_remaining)}.`,
         );
@@ -521,10 +639,120 @@ export function InventoryManager({
     }
   };
 
+  function buildReportRows(): {
+    allRows: InventoryReportRow[];
+    alertRows: InventoryReportRow[];
+  } {
+    const allRows: InventoryReportRow[] = [];
+    const alertRows: InventoryReportRow[] = [];
+
+    for (const group of groupedDrugs) {
+      for (const batch of group.batches) {
+        const fefoStatus =
+          batch.status === "EXPIRED"
+            ? "ĐÃ KHÓA — Hết hạn"
+            : batch.status === "EMPTY"
+              ? "Đã xuất hết"
+              : batch.status === "NEAR_EXPIRY"
+                ? `Ưu tiên xuất #${batch.fefoRank ?? 1} (Cận hạn)`
+                : batch.fefoRank === 1
+                  ? "Ưu tiên xuất #1"
+                  : `Thứ tự FEFO #${batch.fefoRank ?? 1}`;
+
+        const costPriceVal = Number(batch.cost_price);
+        const qtyRem = Number(batch.quantity_remaining);
+
+        const row: InventoryReportRow = {
+          stt: allRows.length + 1,
+          drugCode: group.drug.code,
+          brandName: group.drug.brand_name,
+          activeIngredients: group.ingredientsText,
+          batchNumber: batch.batch_number,
+          expiryDateVi: formatDateVi(batch.expiry_date),
+          daysLeft: batch.daysLeft,
+          quantityRemaining: qtyRem,
+          quantityInitial: Number(batch.quantity_initial),
+          unit: group.drug.unit,
+          costPrice: costPriceVal,
+          stockValue: qtyRem * costPriceVal,
+          sellingPrice: Number(group.drug.unit_price),
+          fefoStatus,
+          rowTone: batch.status,
+        };
+
+        allRows.push(row);
+        if (batch.status === "EXPIRED" || batch.status === "NEAR_EXPIRY") {
+          alertRows.push({ ...row, stt: alertRows.length + 1 });
+        }
+      }
+    }
+
+    return { allRows, alertRows };
+  }
+
+  function handleExportExcel(mode: "FULL" | "ALERTS_ONLY" | "CSV") {
+    setExportMenuOpen(false);
+    const { allRows, alertRows } = buildReportRows();
+    if (mode === "CSV") {
+      const filename = downloadInventoryCsv({ todayStr, rows: allRows });
+      setLastActionVoucher(null);
+      setSuccessBanner(
+        `Đã xuất file bảng tính ${filename} (${allRows.length} lô thuốc, chuẩn UTF-8 mở đẹp trên Excel Windows).`,
+      );
+      return;
+    }
+
+    const filename = downloadInventoryXlsx({
+      clinicName: clinicInfo.name,
+      todayStr,
+      allRows,
+      alertRows,
+      mode,
+    });
+    setLastActionVoucher(null);
+    setSuccessBanner(
+      mode === "FULL"
+        ? `Đã xuất báo cáo Excel 2 sheet: ${filename} (${allRows.length} lô, gồm ${alertRows.length} lô cận hạn/hết hạn).`
+        : `Đã xuất danh sách cảnh báo: ${filename} (${alertRows.length} lô cận hạn & hết hạn).`,
+    );
+  }
+
+  function handleOpenExpiredAuditVoucher() {
+    const expiredLines = groupedDrugs.flatMap((group) =>
+      group.batches
+        .filter((b) => b.status === "EXPIRED" && b.quantity_remaining > 0)
+        .map((b) => {
+          const qty = Number(b.quantity_remaining);
+          const cost = Number(b.cost_price);
+          return {
+            brandName: group.drug.brand_name,
+            drugCode: group.drug.code,
+            batchNumber: b.batch_number,
+            expiryDate: b.expiry_date,
+            daysOverdue: Math.abs(b.daysLeft),
+            unit: group.drug.unit,
+            quantityRemaining: qty,
+            unitCost: cost,
+            estimatedLoss: qty * cost,
+          };
+        }),
+    );
+
+    if (expiredLines.length === 0) return;
+
+    setActiveVoucher({
+      kind: "EXPIRED_AUDIT",
+      voucherCode: makeVoucherCode("BBKK", todayStr),
+      createdAtIso: new Date().toISOString(),
+      lines: expiredLines,
+    });
+  }
+
   return (
-    <div className="space-y-6">
+    <>
+      <div className={activeVoucher ? "space-y-6 print:hidden" : "space-y-6"}>
       {/* Header */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">
             Kho thuốc
@@ -535,14 +763,93 @@ export function InventoryManager({
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {/* Nút Biên bản lô hết hạn (chỉ nhấn mạnh khi kho có lô quá hạn) */}
+          {summaryStats.totalExpiredBatches > 0 ? (
+            <button
+              type="button"
+              onClick={handleOpenExpiredAuditVoucher}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-critical-fg/35 bg-critical-bg px-3 py-2 text-xs font-bold text-critical-fg transition-colors hover:bg-red-100 sm:text-sm"
+            >
+              <Printer className="h-4 w-4 shrink-0" aria-hidden />
+              <span>
+                Biên bản lô hết hạn ({summaryStats.totalExpiredBatches})
+              </span>
+            </button>
+          ) : null}
+
+          {/* Menu Xuất báo cáo Excel */}
+          <div ref={exportMenuRef} className="relative">
+            <button
+              type="button"
+              disabled={batches.length === 0 || Boolean(dbError)}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+              onClick={() => setExportMenuOpen((prev) => !prev)}
+              className="btn-outline px-3 py-2 text-xs sm:text-sm disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <FileSpreadsheet className="h-4 w-4 shrink-0 text-safe-fg" aria-hidden />
+              <span>Xuất báo cáo Excel</span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            </button>
+
+            {exportMenuOpen ? (
+              <div
+                role="menu"
+                aria-label="Tùy chọn xuất báo cáo kho"
+                className="absolute right-0 z-40 mt-1.5 w-72 overflow-hidden rounded-xl border border-border-strong bg-white p-1.5 shadow-xl"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleExportExcel("FULL")}
+                  className="flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition-colors hover:bg-surface-highlight"
+                >
+                  <span className="text-xs font-bold text-ink">
+                    Báo cáo đầy đủ (.xlsx — 2 Sheet)
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-ink-muted">
+                    Gồm Tồn kho theo lô &amp; Lô cận hạn/Hết hạn
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleExportExcel("ALERTS_ONLY")}
+                  className="flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition-colors hover:bg-warning-bg"
+                >
+                  <span className="text-xs font-bold text-warning-fg">
+                    Chỉ Lô cận hạn &amp; Hết hạn (.xlsx)
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-ink-muted">
+                    Tô màu đỏ/vàng sẵn để kiểm kê nhanh
+                  </span>
+                </button>
+                <div className="my-1 border-t border-border" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleExportExcel("CSV")}
+                  className="flex w-full flex-col items-start rounded-lg px-3 py-2 text-left transition-colors hover:bg-bg-subtle"
+                >
+                  <span className="text-xs font-semibold text-ink">
+                    Xuất bảng tính .CSV (UTF-8 BOM)
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-ink-muted">
+                    Tương thích mọi phần mềm kế toán &amp; Excel
+                  </span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+
           <button
             type="button"
             onClick={() => openCreateModal()}
             disabled={initialDrugs.length === 0 || Boolean(dbError)}
-            className="btn-outline px-3.5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+            className="btn-outline px-3 py-2 text-xs sm:text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <Plus className="h-4 w-4" aria-hidden />
+            <Plus className="h-4 w-4 shrink-0" aria-hidden />
             <span>Nhập lô lẻ</span>
           </button>
 
@@ -550,10 +857,10 @@ export function InventoryManager({
             type="button"
             onClick={openBulkModal}
             disabled={initialDrugs.length === 0 || Boolean(dbError)}
-            className="btn-primary px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+            className="btn-primary px-4 py-2 text-xs sm:text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <PackagePlus className="h-4 w-4" aria-hidden />
-            <span>Phiếu nhập kho nhiều thuốc</span>
+            <PackagePlus className="h-4 w-4 shrink-0" aria-hidden />
+            <span>Nhập kho nhiều thuốc</span>
           </button>
         </div>
       </div>
@@ -612,19 +919,40 @@ export function InventoryManager({
       ) : null}
 
       {successBanner ? (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-safe-fg/25 bg-safe-bg px-4 py-3 text-sm text-safe-fg">
-          <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-safe-fg/25 bg-safe-bg px-4 py-3 text-sm text-safe-fg">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
             <span className="font-medium">{successBanner}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setSuccessBanner(null)}
-            className="rounded p-1 hover:bg-safe-fg/10"
-            aria-label="Đóng thông báo"
-          >
-            <X className="h-4 w-4" aria-hidden />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {lastActionVoucher ? (
+              <button
+                type="button"
+                onClick={() => setActiveVoucher(lastActionVoucher)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-safe-fg/40 bg-white px-3 py-1.5 text-xs font-bold text-safe-fg transition-colors hover:bg-safe-fg/10"
+              >
+                <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                <span>
+                  {lastActionVoucher.kind === "STOCK_IN"
+                    ? "In Phiếu nhập kho"
+                    : lastActionVoucher.kind === "STOCK_OUT"
+                      ? "In Phiếu xuất"
+                      : "In Biên bản"}
+                </span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                setSuccessBanner(null);
+                setLastActionVoucher(null);
+              }}
+              className="rounded p-1 hover:bg-safe-fg/10"
+              aria-label="Đóng thông báo"
+            >
+              <X className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -667,9 +995,21 @@ export function InventoryManager({
         </div>
 
         <div className="bg-bg p-5">
-          <p className="text-xs font-medium text-ink-muted">
-            Lô hết hạn đã khóa
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-ink-muted">
+              Lô hết hạn đã khóa
+            </p>
+            {summaryStats.totalExpiredBatches > 0 ? (
+              <button
+                type="button"
+                onClick={handleOpenExpiredAuditVoucher}
+                className="inline-flex items-center gap-1 rounded border border-critical-fg/30 bg-critical-bg px-2 py-0.5 text-[10px] font-bold text-critical-fg hover:bg-red-100"
+              >
+                <Printer className="h-3 w-3" aria-hidden />
+                <span>In biên bản GPP</span>
+              </button>
+            ) : null}
+          </div>
           <p className="stat-num mt-2 text-3xl font-bold text-critical-fg">
             {formatNumberVi(summaryStats.totalExpiredBatches)}
           </p>
@@ -1509,6 +1849,20 @@ export function InventoryManager({
           </div>
         </div>
       ) : null}
-    </div>
+      </div>
+
+      {/* Xem trước phiếu in chuẩn A4 (no-print) */}
+      <InventoryVoucherPreviewModal
+        clinic={clinicInfo}
+        voucher={activeVoucher}
+        onClose={() => setActiveVoucher(null)}
+      />
+
+      {/* Bản in A4 sạch (chỉ hiện khi window.print()) */}
+      <InventoryVoucherPrintSheet
+        clinic={clinicInfo}
+        voucher={activeVoucher}
+      />
+    </>
   );
 }

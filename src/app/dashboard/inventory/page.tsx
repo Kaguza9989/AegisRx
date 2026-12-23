@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { InventoryManager } from "@/components/inventory/inventory-manager";
+import type { InventoryClinicPrintInfo } from "@/components/inventory/inventory-print-voucher";
 import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import {
   fetchClinicCatalogDrugs,
@@ -45,6 +46,14 @@ async function InventoryDataLoader() {
   const ingredientsByDrugId: Record<string, string> = {};
   let isClinicVerified = true;
   let errorMessage = ctx.dbError;
+  let clinicInfo: InventoryClinicPrintInfo = {
+    name: ctx.clinic.name || "Phòng khám & Nhà thuốc AegisRx",
+    address: ctx.clinic.address || "",
+    phone: ctx.clinic.phone || "",
+    operatingLicenseNumber: "",
+    gppCertificateNumber: "",
+    pharmacistCertificateNumber: "",
+  };
 
   if (!errorMessage) {
     const [drugsList, batchesRes, legalProfile, ingredientsRes, drugIngRes] =
@@ -67,6 +76,14 @@ async function InventoryDataLoader() {
 
     drugs = drugsList;
     isClinicVerified = legalProfile.verification_status === "VERIFIED";
+    clinicInfo = {
+      name: ctx.clinic.name || "Phòng khám & Nhà thuốc AegisRx",
+      address: ctx.clinic.address || "",
+      phone: ctx.clinic.phone || "",
+      operatingLicenseNumber: legalProfile.operating_license_number,
+      gppCertificateNumber: legalProfile.gpp_certificate_number,
+      pharmacistCertificateNumber: legalProfile.pharmacist_certificate_number,
+    };
     if (batchesRes.error) {
       errorMessage = `Không thể tải danh sách lô kho: ${batchesRes.error.message}`;
     } else {
@@ -110,6 +127,7 @@ async function InventoryDataLoader() {
       initialDrugs={drugs}
       initialBatches={batches}
       ingredientsByDrugId={ingredientsByDrugId}
+      clinicInfo={clinicInfo}
       todayStr={todayStr}
       isClinicVerified={isClinicVerified}
       dbError={errorMessage}
