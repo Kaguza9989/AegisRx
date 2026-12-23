@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { getAppBaseUrl } from "@/lib/app-url";
 import "./globals.css";
 
 const inter = Inter({
@@ -50,9 +51,7 @@ export const metadata: Metadata = {
     "kiểm tra dị ứng thuốc",
     "sổ thuốc điện tử",
   ],
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000"),
-  ),
+  metadataBase: new URL(getAppBaseUrl()),
   openGraph: {
     title: "AegisRx - Quản lý đơn thuốc an toàn",
     description:

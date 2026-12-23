@@ -25,7 +25,7 @@ const SHOWCASE_TABS: Array<{
   {
     id: "prescribe",
     label: "1. Kê đơn & Kiểm tra an toàn",
-    urlPath: "aegisrx.vn/dashboard/prescribe",
+    urlPath: "aegisrx-theta.vercel.app/dashboard/prescribe",
     caption:
       "Cảnh báo ngay dị ứng hoạt chất, cộng dồn liều giữa nhiều thuốc và tự xếp giờ uống tách cữ.",
     icon: FilePlus2,
@@ -33,7 +33,7 @@ const SHOWCASE_TABS: Array<{
   {
     id: "inventory",
     label: "2. Kho lô–hạn dùng",
-    urlPath: "aegisrx.vn/dashboard/inventory",
+    urlPath: "aegisrx-theta.vercel.app/dashboard/inventory",
     caption:
       "Tự động xuất lô còn hạn gần nhất trước khi kê đơn và khóa cứng mọi lô đã quá ngày sử dụng.",
     icon: Boxes,
@@ -41,7 +41,7 @@ const SHOWCASE_TABS: Array<{
   {
     id: "pillbox",
     label: "3. Sổ thuốc người bệnh",
-    urlPath: "aegisrx.vn/p/so-thuoc-so",
+    urlPath: "aegisrx-theta.vercel.app/p/so-thuoc-so",
     caption:
       "Giao diện chữ to dễ đọc cho người lớn tuổi, có đọc giọng nói tiếng Việt và đánh dấu đã uống.",
     icon: Smartphone,
@@ -187,9 +187,11 @@ export function ProductShowcase() {
                 </div>
 
                 <div className="rounded-lg border border-border bg-white p-3 text-xs leading-5 text-ink-muted">
-                  <p className="font-bold text-ink">Gợi ý tách giờ uống:</p>
+                  <p className="font-bold text-ink">
+                    Lịch uống gợi ý cho Paracetamol 500mg:
+                  </p>
                   <p className="mt-1">
-                    07:30 Sau ăn sáng · 12:00 Trưa (cách khoáng chất ≥ 4 tiếng) · 19:30 Sau ăn tối
+                    07:30 Sau ăn sáng (1 viên) · 19:30 Sau ăn tối (1 viên) · Cách nhau tối thiểu 4–6 tiếng
                   </p>
                 </div>
               </div>

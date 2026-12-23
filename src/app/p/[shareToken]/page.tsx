@@ -10,6 +10,7 @@ import {
 } from "@/components/public/elderly-pillbox-view";
 import { PillboxPrivacyGate } from "@/components/public/pillbox-privacy-gate";
 import type { PrintableDrugItem } from "@/components/public/printable-prescription-sheet";
+import { getAppBaseUrl } from "@/lib/app-url";
 import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import type { ScheduleSlot } from "@/lib/clinical/safety-engine";
 import { getVietnamTodayInfo } from "@/lib/db-server";
@@ -374,9 +375,7 @@ async function DigitalPillboxContent({
   const bankAccount = clinic?.bank_account || "0123456789";
   const bankAccountName = clinic?.bank_account_name || "PHONG KHAM AEGISRX";
   const vietQrUrl = `https://img.vietqr.io/image/${encodeURIComponent(bankBin)}-${encodeURIComponent(bankAccount)}-compact2.png?amount=${Math.round(Number(prescription.total_amount))}&addInfo=${encodeURIComponent(`AEGISRX ${prescription.code}`)}&accountName=${encodeURIComponent(bankAccountName)}`;
-  const appBaseUrl = (
-    process.env.NEXT_PUBLIC_APP_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000")
-  ).replace(/\/+$/, "");
+  const appBaseUrl = getAppBaseUrl();
 
   const safePrescription: Prescription = {
     ...prescription,

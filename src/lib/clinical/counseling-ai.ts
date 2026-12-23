@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import type { SafetyReport, ScheduleSlot } from "@/lib/clinical/safety-engine";
 
+const AI_REQUEST_TIMEOUT_MS = 11_000;
+
 const geminiCounselingSchema = z.object({
   summary: z.string().trim().min(10).max(500),
   key_reminders: z.array(z.string().trim().min(4).max(220)).min(2).max(5),
@@ -118,7 +120,7 @@ export async function generatePatientCounselingNote(params: {
   ].join("\n");
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+  const timeout = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
 
   try {
     let rawText: string | undefined;

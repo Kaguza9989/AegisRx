@@ -70,8 +70,10 @@ export function OutsideMedicineChecker({
   const [checkError, setCheckError] = useState<string | null>(null);
   const [result, setResult] = useState<{
     safety_report: SafetyReport;
+    check_status: "CRITICAL" | "WARNING" | "INCOMPLETE" | "SAFE";
     unmatched_names: string[];
     checked_existing_count: number;
+    checked_outside_count: number;
   } | null>(null);
 
   const patientPrescriptions = prescriptions.filter(
@@ -238,10 +240,39 @@ export function OutsideMedicineChecker({
       if (!res.ok) {
         setCheckError(data.error ?? "Không thể đối chiếu an toàn lúc này.");
       } else {
+        const safetyReport = data.safety_report as SafetyReport;
+        const unmatchedNames = (data.unmatched_names ?? []) as string[];
+        const checkedOutsideCount = Number(data.checked_outside_count ?? 0);
+        const incomplete =
+          unmatchedNames.length > 0 || checkedOutsideCount === 0;
+        const rawStatus = data.check_status as
+          | "CRITICAL"
+          | "WARNING"
+          | "INCOMPLETE"
+          | "SAFE"
+          | undefined;
+        let resolvedStatus: "CRITICAL" | "WARNING" | "INCOMPLETE" | "SAFE" =
+          rawStatus === "CRITICAL" ||
+          rawStatus === "WARNING" ||
+          rawStatus === "INCOMPLETE" ||
+          rawStatus === "SAFE"
+            ? rawStatus
+            : safetyReport.overall_status === "CRITICAL"
+              ? "CRITICAL"
+              : safetyReport.overall_status === "WARNING"
+                ? "WARNING"
+                : incomplete
+                  ? "INCOMPLETE"
+                  : "SAFE";
+        if (resolvedStatus === "SAFE" && incomplete) {
+          resolvedStatus = "INCOMPLETE";
+        }
         setResult({
-          safety_report: data.safety_report as SafetyReport,
-          unmatched_names: (data.unmatched_names ?? []) as string[],
+          safety_report: safetyReport,
+          check_status: resolvedStatus,
+          unmatched_names: unmatchedNames,
           checked_existing_count: Number(data.checked_existing_count ?? 0),
+          checked_outside_count: checkedOutsideCount,
         });
       }
     } catch {
@@ -441,7 +472,11 @@ export function OutsideMedicineChecker({
                       setOutsideList((prev) =>
                         prev.map((row) =>
                           row.id === item.id
-                            ? { ...row, detected_name: e.target.value }
+                            ? {
+                                ...row,
+                                detected_name: e.target.value,
+                                matched_drug_id: null,
+                              }
                             : row,
                         ),
                       )
@@ -515,20 +550,22 @@ export function OutsideMedicineChecker({
       {result ? (
         <div
           className={`card p-6 ${
-            result.safety_report.overall_status === "CRITICAL"
+            result.check_status === "CRITICAL"
               ? "border-[#fecaca] bg-critical-bg/70"
-              : result.safety_report.overall_status === "WARNING"
+              : result.check_status === "WARNING" ||
+                  result.check_status === "INCOMPLETE"
                 ? "border-[#fde68a] bg-warning-bg/70"
                 : "border-[#bbf7d0] bg-safe-bg/70"
           }`}
         >
           <div className="flex items-start gap-3">
-            {result.safety_report.overall_status === "CRITICAL" ? (
+            {result.check_status === "CRITICAL" ? (
               <AlertOctagon
                 className="mt-0.5 h-7 w-7 shrink-0 text-critical-fg"
                 aria-hidden
               />
-            ) : result.safety_report.overall_status === "WARNING" ? (
+            ) : result.check_status === "WARNING" ||
+              result.check_status === "INCOMPLETE" ? (
               <AlertTriangle
                 className="mt-0.5 h-7 w-7 shrink-0 text-warning-fg"
                 aria-hidden
@@ -545,18 +582,23 @@ export function OutsideMedicineChecker({
               </p>
               <h3
                 className={`text-xl font-bold ${
-                  result.safety_report.overall_status === "CRITICAL"
+                  result.check_status === "CRITICAL"
                     ? "text-critical-fg"
-                    : result.safety_report.overall_status === "WARNING"
+                    : result.check_status === "WARNING" ||
+                        result.check_status === "INCOMPLETE"
                       ? "text-warning-fg"
                       : "text-safe-fg"
                 }`}
               >
-                {result.safety_report.overall_status === "CRITICAL"
+                {result.check_status === "CRITICAL"
                   ? "Nguy hiểm — Không nên tự ý uống chung"
-                  : result.safety_report.overall_status === "WARNING"
+                  : result.check_status === "WARNING"
                     ? "Cần lưu ý trước khi uống chung"
-                    : "An toàn — Chưa phát hiện kỵ thuốc hoặc trùng chất"}
+                    : result.check_status === "INCOMPLETE"
+                      ? result.checked_outside_count === 0
+                        ? "Chưa kiểm tra được — Không thể kết luận an toàn"
+                        : "Chưa kiểm tra đầy đủ — Chưa thể kết luận an toàn"
+                      : "An toàn — Chưa phát hiện kỵ thuốc hoặc trùng chất"}
               </h3>
               <p className="text-sm text-ink">
                 {result.safety_report.summary_text}

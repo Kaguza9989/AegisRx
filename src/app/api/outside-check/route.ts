@@ -142,11 +142,15 @@ export async function POST(request: Request) {
   }
 
   // Đối chiếu tên thuốc mua ngoài về danh mục hệ thống bằng quy tắc cố định
+  const validDrugIds = new Set(bundle.drugs.map((d) => d.id));
   const matchedOutsideItems: SafetyEngineItem[] = [];
   const unmatchedNames: string[] = [];
 
   for (const outItem of outside_items) {
-    let resolvedDrugId = outItem.drug_id ?? null;
+    let resolvedDrugId =
+      outItem.drug_id && validDrugIds.has(outItem.drug_id)
+        ? outItem.drug_id
+        : null;
     if (!resolvedDrugId) {
       const m = matchMedicineTextToCatalog(
         outItem.detected_name,
@@ -179,9 +183,33 @@ export async function POST(request: Request) {
     currentYear,
   });
 
+  const isComplete =
+    unmatchedNames.length === 0 && matchedOutsideItems.length > 0;
+  const checkStatus: "CRITICAL" | "WARNING" | "INCOMPLETE" | "SAFE" =
+    evaluation.safety_report.overall_status === "CRITICAL"
+      ? "CRITICAL"
+      : evaluation.safety_report.overall_status === "WARNING"
+        ? "WARNING"
+        : !isComplete
+          ? "INCOMPLETE"
+          : "SAFE";
+
+  const responseSafetyReport =
+    checkStatus === "INCOMPLETE"
+      ? {
+          ...evaluation.safety_report,
+          summary_text:
+            matchedOutsideItems.length === 0
+              ? "Chưa kiểm tra được thuốc mua ngoài nào vì tên thuốc chưa khớp danh mục hệ thống. Không thể kết luận an toàn — vui lòng chọn đúng tên thuốc trong danh mục hoặc hỏi bác sĩ/dược sĩ."
+              : `Đã đối chiếu ${matchedOutsideItems.length} thuốc khớp danh mục và chưa phát hiện tương tác, nhưng còn ${unmatchedNames.length} thuốc chưa có trong danh mục (${unmatchedNames.join(", ")}). Chưa thể kết luận an toàn hoàn toàn — vui lòng hỏi thêm bác sĩ hoặc dược sĩ.`,
+        }
+      : evaluation.safety_report;
+
   return NextResponse.json({
-    safety_report: evaluation.safety_report,
+    safety_report: responseSafetyReport,
     schedule_plan: evaluation.schedule_plan,
+    check_status: checkStatus,
+    is_complete: isComplete,
     checked_existing_count: existingItems.length,
     checked_outside_count: matchedOutsideItems.length,
     unmatched_names: unmatchedNames,

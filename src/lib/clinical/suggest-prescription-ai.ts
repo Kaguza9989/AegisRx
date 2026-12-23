@@ -2,6 +2,8 @@ import "server-only";
 
 import { z } from "zod";
 
+const AI_REQUEST_TIMEOUT_MS = 11_000;
+
 const FALLBACK_MESSAGE =
   "Chưa kết nối được trợ lý gợi ý lúc này, bác sĩ vui lòng chọn thuốc thủ công bên dưới.";
 
@@ -297,7 +299,7 @@ export async function suggestPrescriptionDraft(params: {
     .join("\n");
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 18000);
+  const timeout = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
 
   try {
     let rawText: string | undefined;

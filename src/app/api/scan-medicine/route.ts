@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import type { ActiveIngredient, Drug } from "@/lib/types";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const AI_REQUEST_TIMEOUT_MS = 11_000;
 const FRIENDLY_FALLBACK =
   "Chưa đọc rõ chữ trên ảnh, bạn có thể gõ nhanh tên thuốc bên dưới.";
 
@@ -95,7 +96,7 @@ export async function POST(request: Request) {
     ].join("\n");
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 18000);
+    const timeout = setTimeout(() => controller.abort(), AI_REQUEST_TIMEOUT_MS);
 
     let rawText: string | undefined;
     try {
@@ -228,7 +229,15 @@ export async function POST(request: Request) {
       message: `Đã đọc được ${medicines.length} tên thuốc từ ảnh. Vui lòng kiểm tra lại trước khi đối chiếu.`,
       medicines,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return NextResponse.json({
+        readable: false,
+        message:
+          "Hệ thống đọc ảnh phản hồi quá thời gian (11 giây). Bạn vui lòng gõ tên thuốc hoặc chọn mẫu thử bên dưới.",
+        medicines: [],
+      });
+    }
     return NextResponse.json({
       readable: false,
       message: FRIENDLY_FALLBACK,

@@ -231,7 +231,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Khối ảnh chụp sản phẩm tương tác */}
+      {/* Khối xem trước sản phẩm tương tác */}
       <section
         id="man-hinh-san-pham"
         className="scroll-mt-20 border-b border-border py-14 sm:py-16"
@@ -239,7 +239,7 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
           <div className="mb-7 max-w-2xl">
             <p className="text-xs font-bold uppercase tracking-wider text-primary-accessible">
-              Ảnh chụp sản phẩm thực tế
+              Xem trước sản phẩm
             </p>
             <h2 className="mt-1.5 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
               Giao diện rõ ràng cho bác sĩ tại quầy và người bệnh ở nhà

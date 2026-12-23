@@ -6,7 +6,7 @@ import { ArrowRight, Menu, ShieldCheck, X } from "lucide-react";
 
 const LANDING_SECTIONS = [
   { id: "quy-trinh", label: "Quy trình 4 bước" },
-  { id: "man-hinh-san-pham", label: "Ảnh chụp sản phẩm" },
+  { id: "man-hinh-san-pham", label: "Xem trước sản phẩm" },
   { id: "loi-ich", label: "Lợi ích thực tế" },
   { id: "hoi-dap", label: "Hỏi đáp" },
 ] as const;
