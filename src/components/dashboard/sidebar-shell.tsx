@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 
 import { logoutAction } from "@/app/actions/auth";
+import { MEDICAL_DISCLAIMER_TEXT } from "@/lib/disclaimer";
 
 const NAV_ITEMS = [
   {
@@ -244,6 +245,9 @@ export function DashboardSidebarShell({
 
       <main className="flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-8 lg:px-8 lg:pt-6 print:p-0">
         <div className="mx-auto max-w-[1440px]">{children}</div>
+        <footer className="no-print mx-auto mt-8 max-w-[1440px] border-t border-border pt-4 text-center text-xs leading-5 text-ink-muted">
+          {MEDICAL_DISCLAIMER_TEXT}
+        </footer>
       </main>
 
       {/* Thanh điều hướng dưới cùng cho điện thoại (< 768px) */}

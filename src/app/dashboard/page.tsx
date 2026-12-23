@@ -19,6 +19,7 @@ import {
   Users,
 } from "lucide-react";
 
+import { JudgeQuickGuide } from "@/components/dashboard/judge-quick-guide";
 import {
   OverviewBanner,
   OverviewBannerSkeleton,
@@ -384,6 +385,8 @@ async function DashboardOverviewData() {
         isVerified={isClinicVerified}
         hasUrgentIssue={hasUrgentIssue}
       />
+
+      <JudgeQuickGuide />
 
       {seededNow ? (
         <div className="flex items-start gap-3 rounded-xl border border-[#bbf7d0] bg-safe-bg px-4 py-3.5 text-sm text-safe-fg">

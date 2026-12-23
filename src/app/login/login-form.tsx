@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import { loginAction } from "@/app/actions/auth";
+import { DemoLoginButton } from "@/components/auth/demo-login-button";
 import { loginSchema, zodIssuesToFieldErrors } from "@/lib/validations/auth";
 
 export function LoginForm() {
@@ -106,6 +107,21 @@ export function LoginForm() {
             Truy cập trạm kê đơn và kho thuốc của cơ sở
           </p>
         </div>
+      </div>
+
+      <div className="mb-5 rounded-xl border border-border-accent bg-surface-highlight p-4">
+        <p className="mb-2.5 text-xs font-semibold text-primary-accessible">
+          Dành cho Ban Giám Khảo &amp; khách trải nghiệm nhanh:
+        </p>
+        <DemoLoginButton fullWidth disabled={isSubmitting} />
+      </div>
+
+      <div className="relative mb-5 flex items-center">
+        <div className="flex-1 border-t border-border" />
+        <span className="px-3 text-xs font-medium text-ink-muted">
+          hoặc đăng nhập tài khoản cơ sở
+        </span>
+        <div className="flex-1 border-t border-border" />
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">

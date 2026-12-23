@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { connection } from "next/server";
+import { Suspense } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,9 +13,30 @@ import {
   UserCheck,
 } from "lucide-react";
 
+import { DemoLoginButton } from "@/components/auth/demo-login-button";
 import { FaqSection } from "@/components/landing/faq-section";
 import { LandingHeader } from "@/components/landing/landing-header";
 import { ProductShowcase } from "@/components/landing/product-showcase";
+import { getDemoPillboxConfig } from "@/lib/demo-config";
+import { MEDICAL_DISCLAIMER_TEXT } from "@/lib/disclaimer";
+
+async function DemoPillboxEntry() {
+  await connection();
+  const demoPillbox = getDemoPillboxConfig();
+  if (!demoPillbox) {
+    return null;
+  }
+
+  return (
+    <Link
+      href={demoPillbox.href}
+      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-border-accent bg-surface-highlight px-4 py-2 text-sm font-semibold text-primary-accessible transition-colors hover:bg-accent"
+    >
+      <Smartphone className="h-4 w-4 shrink-0" aria-hidden />
+      <span>Xem thử Sổ thuốc người bệnh</span>
+    </Link>
+  );
+}
 
 const WORKFLOW_STEPS = [
   {
@@ -62,8 +85,8 @@ export default function HomePage() {
                 <span>Dành cho phòng khám &amp; nhà thuốc nhỏ</span>
               </span>
 
-              <h1 className="text-3xl font-bold leading-[1.2] tracking-tight text-ink sm:text-4xl lg:text-[2.5rem]">
-                Kê đơn an toàn &amp; quản lý kho thuốc{" "}
+              <h1 className="text-3xl font-bold leading-[1.22] tracking-tight [word-spacing:normal] text-ink sm:text-4xl lg:text-[2.5rem]">
+                <span>Kê đơn an toàn &amp; quản lý kho thuốc</span>{" "}
                 <span className="text-primary-accessible">
                   gọn nhẹ cho phòng khám
                 </span>
@@ -75,21 +98,31 @@ export default function HomePage() {
                 điện thoại người bệnh.
               </p>
 
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <Link
-                  href="/register"
-                  className="btn-primary min-h-[46px] px-6 text-sm sm:text-base"
-                >
-                  <span>Tạo tài khoản miễn phí</span>
-                  <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
-                </Link>
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-start gap-3">
+                  <DemoLoginButton />
 
-                <Link
-                  href="/login"
-                  className="btn-outline min-h-[46px] px-6 text-sm sm:text-base"
-                >
-                  <span>Đăng nhập phòng khám</span>
-                </Link>
+                  <Link
+                    href="/login"
+                    className="btn-outline min-h-[46px] px-5 text-sm sm:text-base"
+                  >
+                    <span>Đăng nhập phòng khám</span>
+                  </Link>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <Suspense fallback={null}>
+                    <DemoPillboxEntry />
+                  </Suspense>
+
+                  <Link
+                    href="/register"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-primary-accessible transition-colors hover:bg-surface-highlight hover:underline"
+                  >
+                    <span>Tạo tài khoản miễn phí</span>
+                    <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
+                  </Link>
+                </div>
               </div>
             </div>
 
@@ -325,11 +358,12 @@ export default function HomePage() {
                 toàn ngay hôm nay.
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2.5">
-              <Link href="/login" className="btn-outline min-h-[44px] text-sm">
+            <div className="flex shrink-0 flex-wrap items-start gap-2.5">
+              <DemoLoginButton />
+              <Link href="/login" className="btn-outline min-h-[46px] text-sm">
                 Đăng nhập
               </Link>
-              <Link href="/register" className="btn-primary min-h-[44px] text-sm">
+              <Link href="/register" className="btn-outline min-h-[46px] text-sm">
                 <span>Tạo tài khoản</span>
                 <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
               </Link>
@@ -339,34 +373,39 @@ export default function HomePage() {
       </section>
 
       <footer className="mt-auto border-t border-border bg-white py-8">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-4 text-xs text-ink-muted sm:flex-row sm:items-center sm:px-6">
-          <div className="flex items-center gap-2 font-bold text-ink">
-            <ShieldCheck
-              className="h-4 w-4 text-primary-accessible"
-              aria-hidden
-            />
-            <span>AegisRx — Phần mềm kê đơn an toàn &amp; kho thuốc</span>
+        <div className="mx-auto max-w-6xl space-y-4 px-4 text-xs text-ink-muted sm:px-6">
+          <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2 font-bold text-ink">
+              <ShieldCheck
+                className="h-4 w-4 text-primary-accessible"
+                aria-hidden
+              />
+              <span>AegisRx — Phần mềm kê đơn an toàn &amp; kho thuốc</span>
+            </div>
+            <nav aria-label="Liên kết chân trang" className="flex flex-wrap gap-4">
+              <a href="#quy-trinh" className="hover:text-primary-accessible">
+                Quy trình
+              </a>
+              <a
+                href="#man-hinh-san-pham"
+                className="hover:text-primary-accessible"
+              >
+                Sản phẩm
+              </a>
+              <a href="#hoi-dap" className="hover:text-primary-accessible">
+                Hỏi đáp
+              </a>
+              <Link href="/login" className="hover:text-primary-accessible">
+                Đăng nhập
+              </Link>
+              <Link href="/register" className="hover:text-primary-accessible">
+                Đăng ký
+              </Link>
+            </nav>
           </div>
-          <nav aria-label="Liên kết chân trang" className="flex flex-wrap gap-4">
-            <a href="#quy-trinh" className="hover:text-primary-accessible">
-              Quy trình
-            </a>
-            <a
-              href="#man-hinh-san-pham"
-              className="hover:text-primary-accessible"
-            >
-              Sản phẩm
-            </a>
-            <a href="#hoi-dap" className="hover:text-primary-accessible">
-              Hỏi đáp
-            </a>
-            <Link href="/login" className="hover:text-primary-accessible">
-              Đăng nhập
-            </Link>
-            <Link href="/register" className="hover:text-primary-accessible">
-              Đăng ký
-            </Link>
-          </nav>
+          <p className="border-t border-border pt-3 text-center leading-5 sm:text-left">
+            {MEDICAL_DISCLAIMER_TEXT}
+          </p>
         </div>
       </footer>
     </div>

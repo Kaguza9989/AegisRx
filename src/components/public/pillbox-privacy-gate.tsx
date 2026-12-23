@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { KeyRound, Loader2, Lock, ShieldCheck } from "lucide-react";
 
+import { MEDICAL_DISCLAIMER_TEXT } from "@/lib/disclaimer";
+
 interface PillboxPrivacyGateProps {
   shareToken: string;
   prescriptionCode: string;
@@ -92,9 +94,19 @@ export function PillboxPrivacyGate({
           </div>
 
           {demoHint ? (
-            <p className="rounded-md border border-border-accent bg-surface-highlight px-3 py-2 text-center text-xs text-primary">
-              Gợi ý thử nghiệm mở nhanh: <strong className="font-mono">{demoHint}</strong>
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border-accent bg-surface-highlight px-3 py-2 text-xs text-primary-accessible">
+              <span>
+                Gợi ý mã mở khóa mẫu (4 số):{" "}
+                <strong className="font-mono text-sm">{demoHint}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setCode(demoHint.replace(/\D/g, "").slice(0, 4))}
+                className="rounded border border-border-accent bg-white px-2.5 py-1 text-[11px] font-semibold text-primary-accessible transition-colors hover:bg-accent"
+              >
+                Điền nhanh
+              </button>
+            </div>
           ) : null}
 
           {error ? (
@@ -132,6 +144,10 @@ export function PillboxPrivacyGate({
           </Link>
         </div>
       </div>
+
+      <p className="mt-6 max-w-md text-center text-xs leading-5 text-ink-muted">
+        {MEDICAL_DISCLAIMER_TEXT}
+      </p>
     </div>
   );
 }

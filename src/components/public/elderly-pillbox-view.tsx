@@ -23,6 +23,7 @@ import {
 
 import { OutsideMedicineChecker } from "@/components/outside-check/outside-medicine-checker";
 import { formatDateTimeVi, formatDateVi, formatVnd } from "@/lib/format-vi";
+import { MEDICAL_DISCLAIMER_TEXT } from "@/lib/disclaimer";
 import type { HomeVital } from "@/lib/home-vitals-shared";
 import {
   getCheckinKey,
@@ -690,6 +691,10 @@ export function ElderlyPillboxView({
             </div>
           </div>
         </section>
+
+        <p className="no-print border-t border-border pt-4 text-center text-xs leading-5 text-ink-muted">
+          {MEDICAL_DISCLAIMER_TEXT}
+        </p>
       </div>
     </div>
   );

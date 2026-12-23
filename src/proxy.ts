@@ -11,6 +11,9 @@ function isPublicPath(pathname: string): boolean {
   if (pathname === "/sw.js" || pathname === "/manifest.webmanifest") {
     return true;
   }
+  if (pathname === "/api/demo-login" || pathname === "/api/demo-pillbox") {
+    return true;
+  }
   return false;
 }
 

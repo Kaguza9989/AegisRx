@@ -13,8 +13,8 @@ import type { PrintableDrugItem } from "@/components/public/printable-prescripti
 import { getAppBaseUrl } from "@/lib/app-url";
 import { getClinicLegalProfile } from "@/lib/clinic-legal";
 import type { ScheduleSlot } from "@/lib/clinical/safety-engine";
+import { getDemoPillboxConfig } from "@/lib/demo-config";
 import { getVietnamTodayInfo } from "@/lib/db-server";
-import { parsePatientProfile } from "@/lib/patient-profile";
 import {
   extractPrescriptionMeta,
   getCheckinKey,
@@ -25,10 +25,7 @@ import {
 import { isMissingSchemaError } from "@/lib/schema-compat";
 import { loadPatientHomeVitals } from "@/lib/home-vitals";
 import { triggerOpportunisticReminderSweep } from "@/lib/reminders/dispatcher";
-import {
-  isDemoPatientName,
-  verifyPillboxAccess,
-} from "@/lib/security/pillbox-access";
+import { verifyPillboxAccess } from "@/lib/security/pillbox-access";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   PRESCRIPTION_PUBLIC_COLUMNS,
@@ -292,18 +289,11 @@ async function DigitalPillboxContent({
   const isUnlocked = accessCheck.authorized;
 
   if (!isUnlocked && patient) {
-    const phoneDigits = (patient.phone ?? "").replace(/\D/g, "");
-    const { profile } = parsePatientProfile(patient.notes);
-    const guardianDigits = profile.guardianPhone.replace(/\D/g, "");
-    const demoHint = isDemoPatientName(patient.full_name)
-      ? phoneDigits.length >= 4
-        ? phoneDigits.slice(-4)
-        : guardianDigits.length >= 4
-          ? guardianDigits.slice(-4)
-          : patient.birth_year
-            ? String(patient.birth_year)
-            : null
-      : null;
+    const demoPillbox = getDemoPillboxConfig();
+    const demoHint =
+      demoPillbox && demoPillbox.shareToken === shareToken
+        ? demoPillbox.hint
+        : null;
 
     return (
       <PillboxPrivacyGate

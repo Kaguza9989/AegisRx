@@ -8,7 +8,15 @@ self.addEventListener("install", () => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    (async () => {
+      if ("caches" in self) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      }
+      await self.clients.claim();
+    })(),
+  );
 });
 
 self.addEventListener("push", (event) => {
@@ -65,6 +73,7 @@ self.addEventListener("notificationclick", (event) => {
       try {
         await fetch(`/api/pillbox/${encodeURIComponent(data.shareToken)}/checkin`, {
           method: "POST",
+          cache: "no-store",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             period: data.period,
