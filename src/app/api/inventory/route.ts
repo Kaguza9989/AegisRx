@@ -92,6 +92,19 @@ export async function POST(request: Request) {
   const { drug_id, batch_number, expiry_date, quantity, cost_price } =
     parsed.data;
 
+  const { todayStr } = getVietnamTodayInfo();
+  if (expiry_date < todayStr) {
+    return NextResponse.json(
+      {
+        error: "Lô thuốc đã hết hạn sử dụng — không được phép nhập kho.",
+        fieldErrors: {
+          expiry_date: "Lô thuốc đã hết hạn sử dụng — không được phép nhập kho",
+        },
+      },
+      { status: 400 },
+    );
+  }
+
   // Kiểm tra thuốc tồn tại và thuộc phạm vi cơ sở hoặc global
   const { data: drug, error: drugError } = await ctx.db
     .from("drugs")

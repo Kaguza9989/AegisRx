@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -12,21 +12,35 @@ import {
   ChevronRight,
   Lock,
   PackagePlus,
+  Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   X,
 } from "lucide-react";
 
+import { BulkStockInModal } from "@/components/inventory/bulk-stock-in-modal";
+import { DrugSearchCombobox } from "@/components/inventory/drug-search-combobox";
 import { formatDateVi, formatNumberVi, formatVnd } from "@/lib/format-vi";
+import {
+  computeConvertedStockIn,
+  diffDaysFromToday,
+  evaluateStockInGuardrails,
+  getLatestOrEstimatedUnitCost,
+  LOW_STOCK_THRESHOLD,
+  normalizeSearchText,
+  PACK_SIZE_PRESETS,
+  suggestBatchNumber,
+  type UnitInputMode,
+} from "@/lib/inventory-helpers";
 import type { Drug, InventoryBatch } from "@/lib/types";
-import { zodIssuesToFieldErrors } from "@/lib/validations/auth";
-import { createBatchSchema } from "@/lib/validations/inventory";
 
-type QuickFilter = "ALL" | "NEAR_EXPIRY" | "EXPIRED";
+type QuickFilter = "ALL" | "EXPIRED" | "NEAR_EXPIRY" | "LOW_STOCK";
 
 interface InventoryManagerProps {
   initialDrugs: Drug[];
   initialBatches: InventoryBatch[];
+  ingredientsByDrugId: Record<string, string>;
   todayStr: string;
   isClinicVerified: boolean;
   dbError?: string;
@@ -40,36 +54,32 @@ interface BatchWithStatus extends InventoryBatch {
 
 interface DrugInventoryGroup {
   drug: Drug;
+  ingredientsText: string;
   batches: BatchWithStatus[];
   validStockQty: number;
   nearExpiryBatchCount: number;
   expiredBatchCount: number;
   totalBatchCount: number;
-}
-
-function normalizeSearchText(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-}
-
-function diffDaysFromToday(expiryDateStr: string, todayStr: string): number {
-  const expMs = Date.parse(`${expiryDateStr}T00:00:00Z`);
-  const todayMs = Date.parse(`${todayStr}T00:00:00Z`);
-  return Math.round((expMs - todayMs) / (1000 * 60 * 60 * 24));
+  isLowStock: boolean;
 }
 
 export function InventoryManager({
   initialDrugs,
   initialBatches,
+  ingredientsByDrugId,
   todayStr,
   isClinicVerified,
   dbError,
 }: InventoryManagerProps) {
   const router = useRouter();
+  const deductInFlightRef = useRef(false);
+  const singleSubmitInFlightRef = useRef(false);
+
   const [deductingBatchId, setDeductingBatchId] = useState<string | null>(null);
+  const [deductPopoverBatchId, setDeductPopoverBatchId] = useState<
+    string | null
+  >(null);
+  const [customDeductQty, setCustomDeductQty] = useState("5");
   const [deductError, setDeductError] = useState<string | null>(null);
 
   const [batches, setBatches] = useState<InventoryBatch[]>(initialBatches);
@@ -87,23 +97,36 @@ export function InventoryManager({
     },
   );
 
-  // Modal Nhập lô thuốc mới
+  // Phiếu nhập kho nhiều thuốc (Modal)
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkModalKey, setBulkModalKey] = useState(0);
+
+  // Modal Nhập lô thuốc lẻ (đã nâng cấp quy đổi đơn vị & rào chắn an toàn)
   const [modalOpen, setModalOpen] = useState(false);
   const [drugId, setDrugId] = useState<string>(initialDrugs[0]?.id ?? "");
   const [batchNumber, setBatchNumber] = useState("");
   const [expiryDate, setExpiryDate] = useState("");
+  const [unitMode, setUnitMode] = useState<UnitInputMode>("UNIT");
   const [quantity, setQuantity] = useState("100");
   const [costPrice, setCostPrice] = useState(() => {
     const first = initialDrugs[0];
     return first
-      ? String(Math.max(500, Math.round(Number(first.unit_price) * 0.7)))
+      ? String(getLatestOrEstimatedUnitCost(first, initialBatches).unitCost)
       : "1000";
   });
+  const [packCount, setPackCount] = useState("5");
+  const [unitsPerPack, setUnitsPerPack] = useState("30");
+  const [costPerPack, setCostPerPack] = useState("30000");
   const [costEditedManually, setCostEditedManually] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [costFromHistory, setCostFromHistory] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const drugById = useMemo(
+    () => new Map(initialDrugs.map((d) => [d.id, d])),
+    [initialDrugs],
+  );
 
   const groupedDrugs = useMemo<DrugInventoryGroup[]>(() => {
     const batchesByDrug = new Map<string, InventoryBatch[]>();
@@ -157,11 +180,13 @@ export function InventoryManager({
 
       return {
         drug,
+        ingredientsText: ingredientsByDrugId[drug.id] ?? "",
         batches: enriched,
         validStockQty,
         nearExpiryBatchCount,
         expiredBatchCount,
         totalBatchCount: enriched.length,
+        isLowStock: validStockQty <= LOW_STOCK_THRESHOLD,
       };
     });
 
@@ -172,18 +197,25 @@ export function InventoryManager({
       if (aHas !== bHas) return aHas - bHas;
       return a.drug.brand_name.localeCompare(b.drug.brand_name, "vi");
     });
-  }, [batches, initialDrugs, todayStr]);
+  }, [batches, ingredientsByDrugId, initialDrugs, todayStr]);
 
   const summaryStats = useMemo(() => {
     let totalValidUnits = 0;
     let totalNearExpiryBatches = 0;
     let totalExpiredBatches = 0;
     let totalValidValue = 0;
+    let drugsWithExpired = 0;
+    let drugsWithNearExpiry = 0;
+    let lowStockDrugs = 0;
 
     for (const group of groupedDrugs) {
       totalValidUnits += group.validStockQty;
       totalNearExpiryBatches += group.nearExpiryBatchCount;
       totalExpiredBatches += group.expiredBatchCount;
+      if (group.expiredBatchCount > 0) drugsWithExpired += 1;
+      if (group.nearExpiryBatchCount > 0) drugsWithNearExpiry += 1;
+      if (group.isLowStock) lowStockDrugs += 1;
+
       for (const batch of group.batches) {
         if (batch.daysLeft >= 0 && batch.quantity_remaining > 0) {
           totalValidValue +=
@@ -198,6 +230,9 @@ export function InventoryManager({
       totalNearExpiryBatches,
       totalExpiredBatches,
       totalValidValue,
+      drugsWithExpired,
+      drugsWithNearExpiry,
+      lowStockDrugs,
     };
   }, [groupedDrugs]);
 
@@ -205,10 +240,13 @@ export function InventoryManager({
 
   const filteredGroups = useMemo(() => {
     return groupedDrugs.filter((group) => {
+      if (quickFilter === "EXPIRED" && group.expiredBatchCount === 0) {
+        return false;
+      }
       if (quickFilter === "NEAR_EXPIRY" && group.nearExpiryBatchCount === 0) {
         return false;
       }
-      if (quickFilter === "EXPIRED" && group.expiredBatchCount === 0) {
+      if (quickFilter === "LOW_STOCK" && !group.isLowStock) {
         return false;
       }
 
@@ -220,90 +258,159 @@ export function InventoryManager({
       const drugCodeMatch = normalizeSearchText(group.drug.code).includes(
         normalizedQuery,
       );
+      const ingredientMatch = normalizeSearchText(
+        group.ingredientsText,
+      ).includes(normalizedQuery);
       const batchMatch = group.batches.some((b) =>
         normalizeSearchText(b.batch_number).includes(normalizedQuery),
       );
 
-      return drugNameMatch || drugCodeMatch || batchMatch;
+      return drugNameMatch || drugCodeMatch || ingredientMatch || batchMatch;
     });
   }, [groupedDrugs, quickFilter, normalizedQuery]);
+
+  const selectedModalDrug = drugId ? (drugById.get(drugId) ?? null) : null;
+
+  const modalConverted = useMemo(
+    () =>
+      computeConvertedStockIn({
+        mode: unitMode,
+        unitQuantity: quantity,
+        unitCostPrice: costPrice,
+        packCount,
+        unitsPerPack,
+        costPerPack,
+      }),
+    [costPerPack, costPrice, packCount, quantity, unitMode, unitsPerPack],
+  );
+
+  const modalDuplicateBatchNumbers = useMemo(() => {
+    if (!drugId) return [];
+    return batches
+      .filter((b) => b.drug_id === drugId)
+      .map((b) => b.batch_number);
+  }, [batches, drugId]);
+
+  const modalGuardrails = useMemo(
+    () =>
+      evaluateStockInGuardrails({
+        drug: selectedModalDrug,
+        batchNumber,
+        expiryDate,
+        converted: modalConverted,
+        todayStr,
+        duplicateBatchNumbers: modalDuplicateBatchNumbers,
+      }),
+    [
+      batchNumber,
+      expiryDate,
+      modalConverted,
+      modalDuplicateBatchNumbers,
+      selectedModalDrug,
+      todayStr,
+    ],
+  );
 
   function toggleExpand(id: string) {
     setExpandedDrugIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
+  function openBulkModal() {
+    setBulkModalKey((k) => k + 1);
+    setBulkModalOpen(true);
+  }
+
   function openCreateModal(preselectedDrugId?: string) {
     const targetDrugId = preselectedDrugId ?? initialDrugs[0]?.id ?? "";
-    const targetDrug = initialDrugs.find((d) => d.id === targetDrugId);
+    const targetDrug = initialDrugs.find((d) => d.id === targetDrugId) ?? null;
+    const reserved = targetDrug
+      ? batches
+          .filter((b) => b.drug_id === targetDrug.id)
+          .map((b) => b.batch_number)
+      : [];
+    const costInfo = targetDrug
+      ? getLatestOrEstimatedUnitCost(targetDrug, batches)
+      : { unitCost: 1000, isFromHistory: false };
+
     setDrugId(targetDrugId);
-    setBatchNumber("");
-    setExpiryDate("");
-    setQuantity("100");
-    setCostPrice(
-      targetDrug
-        ? String(
-            Math.max(500, Math.round(Number(targetDrug.unit_price) * 0.7)),
-          )
-        : "1000",
+    setBatchNumber(
+      targetDrug ? suggestBatchNumber(targetDrug.code, todayStr, reserved) : "",
     );
+    setExpiryDate("");
+    setUnitMode("UNIT");
+    setQuantity("100");
+    setCostPrice(String(costInfo.unitCost));
+    setPackCount("5");
+    setUnitsPerPack("30");
+    setCostPerPack(String(costInfo.unitCost * 30));
     setCostEditedManually(false);
-    setFieldErrors({});
+    setCostFromHistory(costInfo.isFromHistory);
     setSubmitError(null);
     setModalOpen(true);
   }
 
   function handleSelectModalDrug(newDrugId: string) {
+    const targetDrug = drugById.get(newDrugId) ?? null;
     setDrugId(newDrugId);
-    if (!costEditedManually) {
-      const targetDrug = initialDrugs.find((d) => d.id === newDrugId);
-      if (targetDrug) {
-        setCostPrice(
-          String(
-            Math.max(500, Math.round(Number(targetDrug.unit_price) * 0.7)),
-          ),
-        );
+    if (targetDrug) {
+      const reserved = batches
+        .filter((b) => b.drug_id === targetDrug.id)
+        .map((b) => b.batch_number);
+      setBatchNumber(suggestBatchNumber(targetDrug.code, todayStr, reserved));
+      if (!costEditedManually) {
+        const costInfo = getLatestOrEstimatedUnitCost(targetDrug, batches);
+        const perPackNum = Math.max(1, Number(unitsPerPack) || 30);
+        setCostPrice(String(costInfo.unitCost));
+        setCostPerPack(String(costInfo.unitCost * perPackNum));
+        setCostFromHistory(costInfo.isFromHistory);
       }
     }
   }
 
+  function handleSuggestSingleBatch() {
+    if (!selectedModalDrug) return;
+    setBatchNumber(
+      suggestBatchNumber(
+        selectedModalDrug.code,
+        todayStr,
+        modalDuplicateBatchNumbers,
+      ),
+    );
+  }
+
   async function handleCreateBatch(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSubmitError(null);
-
-    const parsed = createBatchSchema.safeParse({
-      drug_id: drugId,
-      batch_number: batchNumber,
-      expiry_date: expiryDate,
-      quantity,
-      cost_price: costPrice,
-    });
-
-    if (!parsed.success) {
-      setFieldErrors(zodIssuesToFieldErrors(parsed.error.issues));
-      setSubmitError("Vui lòng kiểm tra lại các thông tin nhập lô bên dưới.");
+    if (singleSubmitInFlightRef.current || !modalGuardrails.canSubmit) {
+      setSubmitError(
+        modalGuardrails.errors[0] ??
+          "Vui lòng kiểm tra lại các thông tin nhập lô bên dưới.",
+      );
       return;
     }
 
-    setFieldErrors({});
+    setSubmitError(null);
+    singleSubmitInFlightRef.current = true;
     setIsSubmitting(true);
 
     try {
       const response = await fetch("/api/inventory", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsed.data),
+        body: JSON.stringify({
+          drug_id: drugId,
+          batch_number: batchNumber.trim().toUpperCase(),
+          expiry_date: expiryDate.trim(),
+          quantity: modalConverted.totalUnits,
+          cost_price: modalConverted.unitCost,
+        }),
       });
 
       const payload = (await response.json()) as {
         data?: InventoryBatch;
         error?: string;
-        fieldErrors?: Record<string, string>;
       };
 
       if (!response.ok || !payload.data) {
-        if (payload.fieldErrors) {
-          setFieldErrors(payload.fieldErrors);
-        }
         setSubmitError(payload.error ?? "Không thể nhập lô thuốc mới.");
         return;
       }
@@ -316,28 +423,79 @@ export function InventoryManager({
       }));
       setModalOpen(false);
       setSuccessBanner(
-        `Đã nhập thành công lô ${createdBatch.batch_number} (${createdBatch.quantity_initial} đơn vị) và lưu vào lịch sử đối soát.`,
+        `Đã nhập thành công lô ${createdBatch.batch_number} (${formatNumberVi(createdBatch.quantity_initial)} đơn vị) và lưu vào lịch sử đối soát.`,
       );
       router.refresh();
     } catch {
       setSubmitError("Lỗi kết nối máy chủ. Vui lòng thử lại.");
     } finally {
       setIsSubmitting(false);
+      singleSubmitInFlightRef.current = false;
     }
   }
 
-  const handleQuickDeduct = async (batch: BatchWithStatus) => {
-    if (!isClinicVerified || batch.status === "EXPIRED" || batch.quantity_remaining < 1) {
+  function handleBulkBatchesCreated(createdBatches: InventoryBatch[]) {
+    if (createdBatches.length === 0) return;
+    setBatches((prev) => {
+      const existingIds = new Set(prev.map((b) => b.id));
+      const next = [...prev];
+      for (const batch of createdBatches) {
+        if (!existingIds.has(batch.id)) {
+          next.push(batch);
+          existingIds.add(batch.id);
+        }
+      }
+      return next;
+    });
+    setExpandedDrugIds((prev) => {
+      const next = { ...prev };
+      for (const batch of createdBatches) {
+        next[batch.drug_id] = true;
+      }
+      return next;
+    });
+    const totalUnits = createdBatches.reduce(
+      (sum, b) => sum + Number(b.quantity_initial),
+      0,
+    );
+    setSuccessBanner(
+      `Đã nhập thành công phiếu gồm ${createdBatches.length} lô thuốc (${formatNumberVi(totalUnits)} đơn vị lẻ) vào kho.`,
+    );
+    router.refresh();
+  }
+
+  const handleDeductBatch = async (batch: BatchWithStatus, qty: number) => {
+    if (
+      deductInFlightRef.current ||
+      !isClinicVerified ||
+      batch.status === "EXPIRED" ||
+      batch.quantity_remaining < 1
+    ) {
       return;
     }
+
+    const cleanQty = Math.trunc(qty);
+    if (!Number.isFinite(cleanQty) || cleanQty < 1) {
+      setDeductError("Số lượng xuất lẻ phải là số nguyên lớn hơn 0.");
+      return;
+    }
+    if (cleanQty > batch.quantity_remaining) {
+      setDeductError(
+        `Lô ${batch.batch_number} chỉ còn ${batch.quantity_remaining} đơn vị, không thể xuất ${cleanQty}.`,
+      );
+      return;
+    }
+
+    deductInFlightRef.current = true;
     setDeductingBatchId(batch.id);
     setDeductError(null);
     setSuccessBanner(null);
+
     try {
       const res = await fetch("/api/inventory/deduct", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ batch_id: batch.id, qty: 1 }),
+        body: JSON.stringify({ batch_id: batch.id, qty: cleanQty }),
       });
       const payload = (await res.json()) as {
         data?: InventoryBatch;
@@ -349,8 +507,9 @@ export function InventoryManager({
         setBatches((prev) =>
           prev.map((b) => (b.id === batch.id ? payload.data! : b)),
         );
+        setDeductPopoverBatchId(null);
         setSuccessBanner(
-          `Đã xuất 1 đơn vị từ lô ${batch.batch_number}. Số lượng còn lại: ${payload.data.quantity_remaining}.`,
+          `Đã xuất ${formatNumberVi(cleanQty)} đơn vị từ lô ${batch.batch_number}. Số lượng còn lại: ${formatNumberVi(payload.data.quantity_remaining)}.`,
         );
         router.refresh();
       }
@@ -358,13 +517,9 @@ export function InventoryManager({
       setDeductError("Lỗi kết nối khi xuất kho.");
     } finally {
       setDeductingBatchId(null);
+      deductInFlightRef.current = false;
     }
   };
-
-  const modalExpiryDaysLeft =
-    expiryDate && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate)
-      ? diffDaysFromToday(expiryDate, todayStr)
-      : null;
 
   return (
     <div className="space-y-6">
@@ -380,15 +535,27 @@ export function InventoryManager({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openCreateModal()}
-          disabled={initialDrugs.length === 0 || Boolean(dbError)}
-          className="btn-primary shrink-0 px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          <PackagePlus className="h-4 w-4" aria-hidden />
-          Nhập lô thuốc mới
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => openCreateModal()}
+            disabled={initialDrugs.length === 0 || Boolean(dbError)}
+            className="btn-outline px-3.5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Plus className="h-4 w-4" aria-hidden />
+            <span>Nhập lô lẻ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openBulkModal}
+            disabled={initialDrugs.length === 0 || Boolean(dbError)}
+            className="btn-primary px-4 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <PackagePlus className="h-4 w-4" aria-hidden />
+            <span>Phiếu nhập kho nhiều thuốc</span>
+          </button>
+        </div>
       </div>
 
       {!isClinicVerified ? (
@@ -420,9 +587,17 @@ export function InventoryManager({
       {deductError ? (
         <div
           role="alert"
-          className="rounded-lg border border-[#fecaca] bg-critical-bg px-4 py-3 text-xs font-semibold text-critical-fg"
+          className="flex items-center justify-between gap-3 rounded-lg border border-[#fecaca] bg-critical-bg px-4 py-3 text-xs font-semibold text-critical-fg"
         >
-          {deductError}
+          <span>{deductError}</span>
+          <button
+            type="button"
+            onClick={() => setDeductError(null)}
+            aria-label="Đóng lỗi xuất kho"
+            className="rounded p-0.5 hover:bg-critical-fg/10"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
         </div>
       ) : null}
 
@@ -454,7 +629,7 @@ export function InventoryManager({
       ) : null}
 
       {/* Thống kê tổng quan kho dạng lưới phẳng 1px */}
-      <div className="overflow-hidden rounded-lg border border-border bg-border grid gap-px sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
         <div className="bg-surface-highlight p-5">
           <p className="text-xs font-medium text-ink-muted">
             Tổng tồn còn hạn
@@ -504,9 +679,9 @@ export function InventoryManager({
         </div>
       </div>
 
-      {/* Thanh tìm kiếm & bộ lọc nhanh */}
-      <div className="card flex flex-col gap-3 bg-bg p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 sm:max-w-md">
+      {/* Thanh tìm kiếm & 4 chip lọc nhanh */}
+      <div className="card flex flex-col gap-3 bg-bg p-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative flex-1 lg:max-w-md">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
             aria-hidden
@@ -515,7 +690,7 @@ export function InventoryManager({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm theo tên thuốc, mã thuốc hoặc số lô..."
+            placeholder="Tìm theo tên thuốc, hoạt chất, mã thuốc hoặc số lô..."
             className="w-full rounded-lg border border-border bg-bg-subtle py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted/70 focus:border-primary focus:bg-bg focus:outline-none"
           />
         </div>
@@ -530,18 +705,7 @@ export function InventoryManager({
                 : "border-border bg-bg text-ink-muted hover:bg-bg-subtle hover:text-ink"
             }`}
           >
-            Tất cả ({groupedDrugs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setQuickFilter("NEAR_EXPIRY")}
-            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-              quickFilter === "NEAR_EXPIRY"
-                ? "border-warning-fg/30 bg-warning-bg text-warning-fg"
-                : "border-border bg-bg text-ink-muted hover:bg-bg-subtle hover:text-ink"
-            }`}
-          >
-            Sắp hết hạn (&lt;30 ngày)
+            Tất cả ({summaryStats.totalDrugs})
           </button>
           <button
             type="button"
@@ -552,7 +716,29 @@ export function InventoryManager({
                 : "border-border bg-bg text-ink-muted hover:bg-bg-subtle hover:text-ink"
             }`}
           >
-            Đã hết hạn
+            Có lô hết hạn ({summaryStats.drugsWithExpired})
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickFilter("NEAR_EXPIRY")}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              quickFilter === "NEAR_EXPIRY"
+                ? "border-warning-fg/30 bg-warning-bg text-warning-fg"
+                : "border-border bg-bg text-ink-muted hover:bg-bg-subtle hover:text-ink"
+            }`}
+          >
+            Có lô cận hạn ({summaryStats.drugsWithNearExpiry})
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickFilter("LOW_STOCK")}
+            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              quickFilter === "LOW_STOCK"
+                ? "border-border-accent bg-surface-highlight text-primary-accessible"
+                : "border-border bg-bg text-ink-muted hover:bg-bg-subtle hover:text-ink"
+            }`}
+          >
+            Tồn thấp ({summaryStats.lowStockDrugs})
           </button>
         </div>
       </div>
@@ -609,8 +795,15 @@ export function InventoryManager({
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-ink-muted">
-                        {group.drug.dosage_form ?? "Dạng bào chế chuẩn"} · Đơn
-                        vị: {group.drug.unit} · Đơn giá bán:{" "}
+                        {group.ingredientsText ? (
+                          <>
+                            <span className="font-medium text-ink">
+                              {group.ingredientsText}
+                            </span>{" "}
+                            ·{" "}
+                          </>
+                        ) : null}
+                        Đơn vị: {group.drug.unit} · Đơn giá bán:{" "}
                         <span className="font-mono font-medium text-ink">
                           {formatVnd(Number(group.drug.unit_price))}
                         </span>
@@ -645,8 +838,15 @@ export function InventoryManager({
                       </span>
                     ) : null}
 
+                    {group.isLowStock ? (
+                      <span className="badge border-border-accent bg-surface-highlight text-primary-accessible">
+                        Tồn thấp
+                      </span>
+                    ) : null}
+
                     {group.nearExpiryBatchCount === 0 &&
                     group.expiredBatchCount === 0 &&
+                    !group.isLowStock &&
                     group.validStockQty > 0 ? (
                       <span className="badge badge-safe">
                         <ShieldCheck className="h-3 w-3" aria-hidden />
@@ -711,6 +911,14 @@ export function InventoryManager({
                                       ),
                                     )
                                   : 0;
+                              const isDeductDisabled =
+                                !isClinicVerified ||
+                                batch.status === "EXPIRED" ||
+                                batch.status === "EMPTY" ||
+                                deductingBatchId === batch.id;
+                              const isPopoverOpen =
+                                deductPopoverBatchId === batch.id &&
+                                !isDeductDisabled;
 
                               return (
                                 <tr
@@ -802,21 +1010,102 @@ export function InventoryManager({
                                     )}
                                   </td>
                                   <td className="px-4 py-3 text-right">
-                                    <button
-                                      type="button"
-                                      disabled={
-                                        !isClinicVerified ||
-                                        batch.status === "EXPIRED" ||
-                                        batch.status === "EMPTY" ||
-                                        deductingBatchId === batch.id
-                                      }
-                                      onClick={() => handleQuickDeduct(batch)}
-                                      className="rounded-md border border-border bg-bg px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-border-accent hover:bg-surface-highlight hover:text-primary disabled:cursor-not-allowed disabled:opacity-45"
-                                    >
-                                      {deductingBatchId === batch.id
-                                        ? "Đang xuất..."
-                                        : "Xuất kho (-1)"}
-                                    </button>
+                                    <div className="inline-flex flex-col items-end gap-1.5">
+                                      <div className="inline-flex overflow-hidden rounded-md border border-border bg-bg">
+                                        <button
+                                          type="button"
+                                          disabled={isDeductDisabled}
+                                          onClick={() =>
+                                            void handleDeductBatch(batch, 1)
+                                          }
+                                          className="px-2.5 py-1 text-[11px] font-semibold text-ink hover:bg-surface-highlight hover:text-primary disabled:cursor-not-allowed disabled:opacity-45"
+                                        >
+                                          {deductingBatchId === batch.id
+                                            ? "Đang xuất..."
+                                            : "Xuất kho (-1)"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isDeductDisabled}
+                                          aria-label="Chọn số lượng xuất lẻ"
+                                          aria-expanded={isPopoverOpen}
+                                          onClick={() => {
+                                            setDeductPopoverBatchId((prev) =>
+                                              prev === batch.id
+                                                ? null
+                                                : batch.id,
+                                            );
+                                            setCustomDeductQty(
+                                              String(
+                                                Math.min(
+                                                  5,
+                                                  batch.quantity_remaining,
+                                                ),
+                                              ),
+                                            );
+                                          }}
+                                          className="border-l border-border px-1.5 py-1 text-ink-muted hover:bg-surface-highlight hover:text-primary disabled:cursor-not-allowed disabled:opacity-45"
+                                        >
+                                          <ChevronDown
+                                            className="h-3.5 w-3.5"
+                                            aria-hidden
+                                          />
+                                        </button>
+                                      </div>
+
+                                      {isPopoverOpen ? (
+                                        <div className="flex flex-wrap items-center justify-end gap-1 rounded-md border border-border-accent bg-surface-highlight p-1.5">
+                                          <button
+                                            type="button"
+                                            disabled={
+                                              batch.quantity_remaining < 5
+                                            }
+                                            onClick={() =>
+                                              void handleDeductBatch(batch, 5)
+                                            }
+                                            className="rounded border border-border-accent bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-primary-accessible hover:bg-accent disabled:opacity-40"
+                                          >
+                                            -5
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={
+                                              batch.quantity_remaining < 10
+                                            }
+                                            onClick={() =>
+                                              void handleDeductBatch(batch, 10)
+                                            }
+                                            className="rounded border border-border-accent bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-primary-accessible hover:bg-accent disabled:opacity-40"
+                                          >
+                                            -10
+                                          </button>
+                                          <input
+                                            type="number"
+                                            min={1}
+                                            max={batch.quantity_remaining}
+                                            step={1}
+                                            aria-label="Số lượng xuất lẻ tùy chỉnh"
+                                            value={customDeductQty}
+                                            onChange={(e) =>
+                                              setCustomDeductQty(e.target.value)
+                                            }
+                                            className="w-14 rounded border border-border bg-white px-1.5 py-0.5 text-center font-mono text-[11px] text-ink focus:border-primary focus:outline-none"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleDeductBatch(
+                                                batch,
+                                                Number(customDeductQty),
+                                              )
+                                            }
+                                            className="rounded bg-primary-accessible px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-primary-hover"
+                                          >
+                                            Xuất
+                                          </button>
+                                        </div>
+                                      ) : null}
+                                    </div>
                                   </td>
                                 </tr>
                               );
@@ -833,7 +1122,19 @@ export function InventoryManager({
         </div>
       )}
 
-      {/* Modal Nhập lô thuốc mới */}
+      {/* Modal Phiếu nhập kho nhiều thuốc (AI + hóa đơn mẫu 1 chạm) */}
+      <BulkStockInModal
+        key={bulkModalKey}
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
+        drugs={initialDrugs}
+        existingBatches={batches}
+        ingredientsByDrugId={ingredientsByDrugId}
+        todayStr={todayStr}
+        onBatchesCreated={handleBulkBatchesCreated}
+      />
+
+      {/* Modal Nhập lô thuốc lẻ (nâng cấp combobox, quy đổi đơn vị & rào chắn) */}
       {modalOpen ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[1px]"
@@ -841,7 +1142,7 @@ export function InventoryManager({
           aria-modal="true"
           aria-labelledby="create-batch-title"
         >
-          <div className="card w-full max-w-lg border-border bg-bg p-6 shadow-xl">
+          <div className="card max-h-[92vh] w-full max-w-xl overflow-y-auto border-border bg-bg p-6 shadow-xl">
             <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
               <div>
                 <h2
@@ -851,11 +1152,13 @@ export function InventoryManager({
                   Nhập lô thuốc mới vào kho
                 </h2>
                 <p className="mt-0.5 text-xs text-ink-muted">
-                  Mọi lần nhập lô đều được ghi lại trong lịch sử đối soát.
+                  Hỗ trợ quy đổi Hộp/Vỉ sang đơn vị lẻ, gợi ý mã lô và kiểm tra
+                  hạn dùng ngay khi nhập.
                 </p>
               </div>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => setModalOpen(false)}
                 className="rounded-lg p-1.5 text-ink-muted hover:bg-bg-subtle hover:text-ink"
                 aria-label="Đóng cửa sổ nhập lô"
@@ -867,7 +1170,7 @@ export function InventoryManager({
             {submitError ? (
               <div
                 role="alert"
-                className="mt-4 flex items-start gap-2 rounded-lg border border-critical-fg/20 bg-critical-bg px-3.5 py-2.5 text-xs text-critical-fg"
+                className="mt-4 flex items-start gap-2 rounded-lg border border-critical-fg/25 bg-critical-bg px-3.5 py-2.5 text-xs font-semibold text-critical-fg"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
                 <span>{submitError}</span>
@@ -881,38 +1184,47 @@ export function InventoryManager({
             >
               <div>
                 <label
-                  htmlFor="batch-drug"
+                  htmlFor="batch-drug-combobox"
                   className="mb-1.5 block text-sm font-medium text-ink"
                 >
-                  Chọn thuốc trong danh mục <span className="text-critical-fg">*</span>
+                  Chọn thuốc trong danh mục{" "}
+                  <span className="text-critical-fg">*</span>
                 </label>
-                <select
-                  id="batch-drug"
+                <DrugSearchCombobox
+                  id="batch-drug-combobox"
+                  drugs={initialDrugs}
+                  ingredientsByDrugId={ingredientsByDrugId}
                   value={drugId}
-                  onChange={(e) => handleSelectModalDrug(e.target.value)}
-                  className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm text-ink focus:border-primary focus:outline-none"
-                >
-                  {initialDrugs.map((drug) => (
-                    <option key={drug.id} value={drug.id}>
-                      {drug.brand_name} ({drug.code} · {drug.unit})
-                    </option>
-                  ))}
-                </select>
-                {fieldErrors.drug_id ? (
+                  onChange={handleSelectModalDrug}
+                  disabled={isSubmitting}
+                />
+                {modalGuardrails.fieldErrors.drug_id ? (
                   <p className="mt-1 text-xs font-medium text-critical-fg">
-                    {fieldErrors.drug_id}
+                    {modalGuardrails.fieldErrors.drug_id}
                   </p>
                 ) : null}
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label
-                    htmlFor="batch-number"
-                    className="mb-1.5 block text-sm font-medium text-ink"
-                  >
-                    Mã lô sản xuất <span className="text-critical-fg">*</span>
-                  </label>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="batch-number"
+                      className="text-sm font-medium text-ink"
+                    >
+                      Mã lô sản xuất <span className="text-critical-fg">*</span>
+                    </label>
+                    {selectedModalDrug ? (
+                      <button
+                        type="button"
+                        onClick={handleSuggestSingleBatch}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary-accessible hover:underline"
+                      >
+                        <RefreshCw className="h-3 w-3" aria-hidden />
+                        <span>Gợi ý mã</span>
+                      </button>
+                    ) : null}
+                  </div>
                   <input
                     id="batch-number"
                     type="text"
@@ -920,12 +1232,12 @@ export function InventoryManager({
                     onChange={(e) =>
                       setBatchNumber(e.target.value.toUpperCase())
                     }
-                    placeholder="VD: LOT-2026-A1"
+                    placeholder="VD: LOT-AMLOR-2612"
                     className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink placeholder:text-ink-muted/60 focus:border-primary focus:outline-none"
                   />
-                  {fieldErrors.batch_number ? (
+                  {modalGuardrails.fieldErrors.batch_number ? (
                     <p className="mt-1 text-xs font-medium text-critical-fg">
-                      {fieldErrors.batch_number}
+                      {modalGuardrails.fieldErrors.batch_number}
                     </p>
                   ) : null}
                 </div>
@@ -944,82 +1256,242 @@ export function InventoryManager({
                     onChange={(e) => setExpiryDate(e.target.value)}
                     className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
                   />
-                  {fieldErrors.expiry_date ? (
+                  {modalGuardrails.fieldErrors.expiry_date &&
+                  !modalGuardrails.isExpired ? (
                     <p className="mt-1 text-xs font-medium text-critical-fg">
-                      {fieldErrors.expiry_date}
+                      {modalGuardrails.fieldErrors.expiry_date}
                     </p>
                   ) : null}
                 </div>
               </div>
 
-              {modalExpiryDaysLeft !== null && modalExpiryDaysLeft < 0 ? (
-                <div className="rounded-lg border border-critical-fg/20 bg-critical-bg px-3 py-2 text-xs text-critical-fg">
-                  Lưu ý: Hạn sử dụng đã qua ({Math.abs(modalExpiryDaysLeft)}{" "}
-                  ngày trước). Lô này sẽ được gắn nhãn <strong>Đã chặn</strong>{" "}
-                  và không thể xuất cho người bệnh.
+              {/* Bộ chuyển đổi đơn vị Nhập lẻ / Hộp-Vỉ */}
+              <div className="space-y-3 rounded-xl border border-border bg-bg-subtle p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-ink">
+                    Quy đổi đơn vị nhập kho
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Chọn đơn vị nhập"
+                    className="inline-flex overflow-hidden rounded-lg border border-border bg-bg p-0.5 text-xs font-semibold"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setUnitMode("UNIT")}
+                      className={`rounded-md px-3 py-1 transition-colors ${
+                        unitMode === "UNIT"
+                          ? "bg-primary-accessible text-white"
+                          : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      Nhập lẻ ({selectedModalDrug?.unit ?? "đv"})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUnitMode("PACK")}
+                      className={`rounded-md px-3 py-1 transition-colors ${
+                        unitMode === "PACK"
+                          ? "bg-primary-accessible text-white"
+                          : "text-ink-muted hover:text-ink"
+                      }`}
+                    >
+                      Nhập theo Hộp/Vỉ
+                    </button>
+                  </div>
                 </div>
-              ) : modalExpiryDaysLeft !== null && modalExpiryDaysLeft < 30 ? (
-                <div className="rounded-lg border border-warning-fg/20 bg-warning-bg px-3 py-2 text-xs text-warning-fg">
-                  Lưu ý: Lô này sắp hết hạn (còn {modalExpiryDaysLeft} ngày), sẽ
-                  được ưu tiên xuất trước.
+
+                {unitMode === "UNIT" ? (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="batch-qty"
+                        className="mb-1 block text-xs font-semibold text-ink-muted"
+                      >
+                        Số lượng nhập ({selectedModalDrug?.unit ?? "đơn vị"}){" "}
+                        <span className="text-critical-fg">*</span>
+                      </label>
+                      <input
+                        id="batch-qty"
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={quantity}
+                        onChange={(e) => setQuantity(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="batch-cost"
+                        className="mb-1 flex items-center justify-between text-xs font-semibold text-ink-muted"
+                      >
+                        <span>
+                          Giá nhập / {selectedModalDrug?.unit ?? "đơn vị"} (VND){" "}
+                          <span className="text-critical-fg">*</span>
+                        </span>
+                        {costFromHistory ? (
+                          <span className="text-[10px] font-medium text-primary-accessible">
+                            Giá nhập gần nhất
+                          </span>
+                        ) : null}
+                      </label>
+                      <input
+                        id="batch-cost"
+                        type="number"
+                        min={0}
+                        step={100}
+                        value={costPrice}
+                        onChange={(e) => {
+                          setCostEditedManually(true);
+                          setCostFromHistory(false);
+                          setCostPrice(e.target.value);
+                        }}
+                        className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label
+                          htmlFor="batch-packs"
+                          className="mb-1 block text-xs font-semibold text-ink-muted"
+                        >
+                          Số hộp/vỉ <span className="text-critical-fg">*</span>
+                        </label>
+                        <input
+                          id="batch-packs"
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={packCount}
+                          onChange={(e) => setPackCount(e.target.value)}
+                          className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="batch-per-pack"
+                          className="mb-1 block text-xs font-semibold text-ink-muted"
+                        >
+                          Quy cách ({selectedModalDrug?.unit ?? "đv"}/hộp){" "}
+                          <span className="text-critical-fg">*</span>
+                        </label>
+                        <input
+                          id="batch-per-pack"
+                          type="number"
+                          min={1}
+                          step={1}
+                          value={unitsPerPack}
+                          onChange={(e) => setUnitsPerPack(e.target.value)}
+                          className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="batch-pack-cost"
+                          className="mb-1 block text-xs font-semibold text-ink-muted"
+                        >
+                          Giá mỗi hộp (VND){" "}
+                          <span className="text-critical-fg">*</span>
+                        </label>
+                        <input
+                          id="batch-pack-cost"
+                          type="number"
+                          min={0}
+                          step={1000}
+                          value={costPerPack}
+                          onChange={(e) => {
+                            setCostEditedManually(true);
+                            setCostFromHistory(false);
+                            setCostPerPack(e.target.value);
+                          }}
+                          className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-ink-muted">
+                        Quy cách nhanh:
+                      </span>
+                      {PACK_SIZE_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setUnitsPerPack(String(preset))}
+                          className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                            unitsPerPack === String(preset)
+                              ? "border-primary-accessible bg-primary-accessible text-white"
+                              : "border-border bg-bg text-ink-muted hover:text-ink"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="rounded-lg border border-border-accent bg-surface-highlight px-3 py-2 text-xs text-ink">
+                      Tổng nhập kho:{" "}
+                      <strong className="font-mono text-primary-accessible">
+                        {formatNumberVi(modalConverted.totalUnits)}{" "}
+                        {selectedModalDrug?.unit ?? "đơn vị"}
+                      </strong>{" "}
+                      · Đơn giá lẻ:{" "}
+                      <strong className="font-mono">
+                        {formatVnd(modalConverted.unitCost)}
+                      </strong>
+                      /{selectedModalDrug?.unit ?? "đv"} · Thành tiền:{" "}
+                      <strong className="font-mono">
+                        {formatVnd(modalConverted.lineTotalCost)}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Rào chắn đỏ (chặn cứng lô hết hạn) */}
+              {modalGuardrails.isExpired ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-critical-fg/30 bg-critical-bg px-3.5 py-2.5 text-xs font-bold text-critical-fg"
+                >
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                  <span>
+                    Lô thuốc đã hết hạn sử dụng — không được phép nhập kho
+                    {modalGuardrails.daysLeft !== null
+                      ? ` (quá hạn ${Math.abs(modalGuardrails.daysLeft)} ngày)`
+                      : ""}
+                    .
+                  </span>
                 </div>
               ) : null}
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="batch-qty"
-                    className="mb-1.5 block text-sm font-medium text-ink"
-                  >
-                    Số lượng nhập <span className="text-critical-fg">*</span>
-                  </label>
-                  <input
-                    id="batch-qty"
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
-                    className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
-                  />
-                  {fieldErrors.quantity ? (
-                    <p className="mt-1 text-xs font-medium text-critical-fg">
-                      {fieldErrors.quantity}
+              {/* Cảnh báo vàng (cận hạn / giá nhập >= giá bán) */}
+              {modalGuardrails.warnings.length > 0 ? (
+                <div
+                  role="status"
+                  className="space-y-1 rounded-lg border border-warning-fg/30 bg-warning-bg px-3.5 py-2.5 text-xs font-semibold text-warning-fg"
+                >
+                  {modalGuardrails.warnings.map((warn) => (
+                    <p key={warn} className="flex items-start gap-1.5">
+                      <AlertTriangle
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                        aria-hidden
+                      />
+                      <span>{warn}</span>
                     </p>
-                  ) : null}
+                  ))}
                 </div>
-
-                <div>
-                  <label
-                    htmlFor="batch-cost"
-                    className="mb-1.5 block text-sm font-medium text-ink"
-                  >
-                    Giá nhập / đơn vị (VND){" "}
-                    <span className="text-critical-fg">*</span>
-                  </label>
-                  <input
-                    id="batch-cost"
-                    type="number"
-                    min={0}
-                    step={100}
-                    value={costPrice}
-                    onChange={(e) => {
-                      setCostEditedManually(true);
-                      setCostPrice(e.target.value);
-                    }}
-                    className="w-full rounded-lg border border-border bg-bg px-3 py-2 font-mono text-sm text-ink focus:border-primary focus:outline-none"
-                  />
-                  {fieldErrors.cost_price ? (
-                    <p className="mt-1 text-xs font-medium text-critical-fg">
-                      {fieldErrors.cost_price}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
+              ) : null}
 
               <div className="flex items-center justify-end gap-2.5 border-t border-border pt-4">
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() => setModalOpen(false)}
                   className="rounded-lg border border-border bg-bg px-4 py-2 text-sm font-semibold text-ink hover:bg-bg-subtle"
                 >
@@ -1027,8 +1499,8 @@ export function InventoryManager({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
-                  className="btn-primary px-5 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled={isSubmitting || !modalGuardrails.canSubmit}
+                  className="btn-primary px-5 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isSubmitting ? "Đang lưu..." : "Xác nhận nhập lô"}
                 </button>

@@ -42,22 +42,28 @@ async function InventoryDataLoader() {
 
   let drugs: Drug[] = [];
   let batches: InventoryBatch[] = [];
+  const ingredientsByDrugId: Record<string, string> = {};
   let isClinicVerified = true;
   let errorMessage = ctx.dbError;
 
   if (!errorMessage) {
-    const [drugsList, batchesRes, legalProfile] = await Promise.all([
-      fetchClinicCatalogDrugs(ctx.db, ctx.clinic.id),
-      ctx.db
-        .from("inventory_batches")
-        .select(
-          "id, clinic_id, drug_id, batch_number, expiry_date, quantity_initial, quantity_remaining, cost_price, created_at, updated_at",
-        )
-        .eq("clinic_id", ctx.clinic.id)
-        .order("expiry_date", { ascending: true })
-        .order("created_at", { ascending: true }),
-      getClinicLegalProfile(ctx.db, ctx.clinic.id),
-    ]);
+    const [drugsList, batchesRes, legalProfile, ingredientsRes, drugIngRes] =
+      await Promise.all([
+        fetchClinicCatalogDrugs(ctx.db, ctx.clinic.id),
+        ctx.db
+          .from("inventory_batches")
+          .select(
+            "id, clinic_id, drug_id, batch_number, expiry_date, quantity_initial, quantity_remaining, cost_price, created_at, updated_at",
+          )
+          .eq("clinic_id", ctx.clinic.id)
+          .order("expiry_date", { ascending: true })
+          .order("created_at", { ascending: true }),
+        getClinicLegalProfile(ctx.db, ctx.clinic.id),
+        ctx.db.from("active_ingredients").select("id, name"),
+        ctx.db
+          .from("drug_ingredients")
+          .select("drug_id, ingredient_id, amount_mg"),
+      ]);
 
     drugs = drugsList;
     isClinicVerified = legalProfile.verification_status === "VERIFIED";
@@ -66,12 +72,44 @@ async function InventoryDataLoader() {
     } else {
       batches = (batchesRes.data ?? []) as InventoryBatch[];
     }
+
+    if (!ingredientsRes.error && !drugIngRes.error) {
+      const ingNameById = new Map<string, string>();
+      for (const ing of (ingredientsRes.data ?? []) as Array<{
+        id: string;
+        name: string;
+      }>) {
+        ingNameById.set(ing.id, ing.name);
+      }
+
+      const groupedNames = new Map<string, string[]>();
+      for (const di of (drugIngRes.data ?? []) as Array<{
+        drug_id: string;
+        ingredient_id: string;
+        amount_mg: number | null;
+      }>) {
+        const name = ingNameById.get(di.ingredient_id);
+        if (!name) continue;
+        const label =
+          di.amount_mg && Number(di.amount_mg) > 0
+            ? `${name} ${di.amount_mg}mg`
+            : name;
+        const list = groupedNames.get(di.drug_id) ?? [];
+        list.push(label);
+        groupedNames.set(di.drug_id, list);
+      }
+
+      for (const [drugId, labels] of groupedNames.entries()) {
+        ingredientsByDrugId[drugId] = labels.join(", ");
+      }
+    }
   }
 
   return (
     <InventoryManager
       initialDrugs={drugs}
       initialBatches={batches}
+      ingredientsByDrugId={ingredientsByDrugId}
       todayStr={todayStr}
       isClinicVerified={isClinicVerified}
       dbError={errorMessage}
